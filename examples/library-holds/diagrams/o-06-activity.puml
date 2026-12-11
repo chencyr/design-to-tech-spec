@@ -1,0 +1,41 @@
+@startuml o-06-activity
+' 端到端活動圖（概觀）：一條泳道一個執行單元，只畫到階段；錯誤只畫跨執行單元的出口。
+!include _style.iuml
+title O-06 活動圖｜一本書歸還後，怎麼一路到下一位讀者手上
+
+|櫃台 API 請求|
+start
+:結束借閱;
+:同一交易：指派下一位;
+note right
+  鎖複本列、取第一位等待中的預約、
+  每個管道寫一列通知（見 D1）
+end note
+:提交交易;
+-> 通知列提交後才入列;
+
+|通知 worker|
+:讀一列通知與讀者的聯絡方式;
+:用這一列的管道發送;
+note right
+  失敗最多重試 3 次，
+  同一個冪等鍵（見 D3）
+end note
+:更新通知狀態;
+stop
+
+|expire_holds 排程|
+start
+:找出保留逾期的預約;
+:寫入「逾期」，寫進去才改派下一位;
+note right
+  和櫃台取書可能同時發生，
+  只有先寫入的生效（見 D2）
+end note
+stop
+
+legend right
+  實現 feature：H02 H03 H04 H06
+  三條泳道是三個執行單元；預約與取消見 O-02
+endlegend
+@enduml

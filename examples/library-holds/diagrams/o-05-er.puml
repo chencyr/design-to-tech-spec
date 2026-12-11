@@ -1,0 +1,71 @@
+@startuml o-05-er
+' ER 概觀：新表列全部欄位；既有表只列主鍵、關聯欄位和本變更動到的欄位；索引和約束留給細節。
+!include _style.iuml
+hide circle
+skinparam linetype ortho
+title O-05 ER 圖｜預約候補的資料
+
+entity "holds" as holds <<new>> {
+  * id : BIGINT <<PK>>
+  --
+  * book_id : BIGINT
+  * reader_id : BIGINT
+  * status : VARCHAR(16)
+  copy_id : BIGINT（保留中才有）
+  * queued_at : DATETIME
+  ready_at / expires_at : DATETIME
+  closed_at : DATETIME
+}
+
+entity "hold_notifications" as hn <<new>> {
+  * id : BIGINT <<PK>>
+  --
+  * hold_id : BIGINT
+  * channel : VARCHAR(16)
+  * status : VARCHAR(16)
+  * attempts : INT
+  * idempotency_key : CHAR(36)
+  sent_at : DATETIME
+  last_error : VARCHAR(255)
+}
+
+entity "copies" as copies <<changed>> {
+  * id : BIGINT <<PK>>
+  --
+  book_id
+  status：新增值 on_hold_shelf
+  held_for_hold_id : BIGINT（新增）
+}
+
+entity "loans" as loans {
+  * id : BIGINT <<PK>>
+  --
+  copy_id / reader_id
+}
+
+entity "readers" as readers <<changed>> {
+  * id : BIGINT <<PK>>
+  --
+  email / phone
+  notify_channels : JSON（新增）
+}
+
+readers ||--o{ holds : reader_id
+holds ||--o{ hn : hold_id
+copies |o--o| holds : held_for_hold_id
+copies ||--o{ loans : copy_id
+readers ||--o{ loans : reader_id
+
+note right of readers
+  <code>
+  // 範例：notify_channels
+  ["email", "sms"]
+  </code>
+end note
+
+legend right
+  綠：本變更新增　黃：本變更修改　白：既有
+  holds.status：waiting／ready／fulfilled／expired／cancelled（D2-2）
+  hold_notifications.status：pending／sent／failed（D3-2）
+endlegend
+@enduml

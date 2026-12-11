@@ -1,0 +1,51 @@
+@startuml d3-2-sequence
+' 回答：外部服務逾時或失敗時怎麼辦、佇列重送時會不會重發（情況 (11)）。
+' 這張也是 hold_notifications 生命週期的主場圖（pending → sent／failed）。
+!include _style.iuml
+title D3-2 循序圖｜worker 處理一列簡訊通知：重送不重發，失敗三次就放棄
+
+queue "通知佇列" as NotifyQueue
+participant "發送通知（worker）\nSendHoldNotificationJob" as Notifier <<new>>
+participant "ChannelRegistry" as Registry <<new>>
+participant "通知管道\nSmsChannel" as Channel <<new>>
+participant "SmsGateway" as Gateway <<ext>>
+database "hold_notifications" as Notifications
+
+NotifyQueue -> Notifier : handle(notificationId)
+Notifier -> Notifications : 讀這一列
+alt status 已經是 sent
+  Notifier -> Notifier : 略過　［D3-G4］
+else status 是 pending
+  Notifier -> Registry : get(channel)
+  Notifier -> Channel : send(hold, reader, idempotencyKey)
+  Channel -> Gateway : send(phone, text, idempotencyKey)
+  note right of Gateway #F3E5F5
+    <<假設>> A1：收到相同的冪等鍵
+    不會重發　［D3-G2］
+  end note
+  alt 成功
+    Notifier -> Notifications : status = sent，sent_at
+  else 逾時（10 秒）或對方回錯誤
+    Notifier -> Notifications : attempts + 1，last_error
+    Notifier -> NotifyQueue : attempts < 3：延後 1、5 分鐘重新入列
+    Notifier -> Notifications : attempts = 3：status = failed　［D3-G3］
+  end
+end
+
+note over Notifier, Registry
+  **範例**：hold_notifications 的一列
+  |= 欄位 |= 值 |
+  | hold_id | 4512 |
+  | channel | sms |
+  | status | pending |
+  | attempts | 1 |
+  | idempotency_key | 7f3c…（指派時產生，重試沿用） |
+end note
+
+legend right
+  **放棄的做法**
+  (1) 每種管道一個 job 與佇列：重試、冪等、狀態更新要寫好幾份。
+  (2) worker 裡用 switch 分管道：每加一種都要改 worker。
+  通知失敗不影響預約的狀態，讀者仍可在保留期內取書。
+endlegend
+@enduml

@@ -1,0 +1,95 @@
+@startuml o-04-class
+' 類別概觀：方法＝圖上的跨類別呼叫＋外部入口＋擴充方法；不列建構子、取得相依物件的方法、內部步驟。
+' 14 個類別，在上限 15 個以內，兩個模組畫在同一張，不用拆。
+!include _style.iuml
+skinparam classAttributeIconSize 0
+hide empty members
+top to bottom direction
+title O-04 類別圖｜預約與通知兩個模組的類別和方法
+
+package "Holds｜預約" <<new>> {
+  class HoldController <<new>> {
+    +place(bookId)
+    +cancel(holdId)
+  }
+  class HoldService <<new>> {
+    +place(readerId, bookId): Hold
+    +cancel(holdId, readerId)
+    +fulfill(copyId, readerId): Hold
+  }
+  class HoldAllocator <<new>> {
+    +assignNext(copyId)
+  }
+  class HoldRepository <<new>> {
+    +countActive(readerId): int
+    +lockFirstWaiting(bookId): Hold
+    +closeIfReady(holdId, status): int
+    +expiredIds(now): array
+  }
+  class ExpireHoldsJob <<new>> {
+    +handle()
+  }
+  class Hold <<new>> {
+    id / bookId / readerId
+    status / copyId / expiresAt
+  }
+}
+
+package "Notifications｜通知" <<new>> {
+  class SendHoldNotificationJob <<new>> {
+    +handle(notificationId)
+  }
+  class ChannelRegistry <<new>> {
+    +channelsFor(reader: Reader): array
+    +get(key): NotificationChannel
+  }
+  interface NotificationChannel <<new>> {
+    +key(): string
+    +supports(reader: Reader): bool
+    +send(hold: Hold, reader: Reader, idempotencyKey)
+  }
+  class EmailChannel <<new>>
+  class SmsChannel <<new>> <<假設>> #line:7B1FA2;line.dashed
+}
+
+class CirculationService <<changed>> {
+  .. 本變更修改 ..
+  +returnCopy(copyId)
+  +checkout(copyId, readerId): Loan
+}
+class Mailer <<ext>> {
+  +send(to, subject, body)
+}
+class SmsGateway <<ext>> {
+  +send(phone, text, idempotencyKey)
+}
+
+HoldController --> HoldService
+HoldService --> HoldRepository
+HoldService --> HoldAllocator : 取消保留中的預約
+ExpireHoldsJob --> HoldRepository
+ExpireHoldsJob --> HoldAllocator
+HoldAllocator --> HoldRepository
+HoldRepository ..> Hold
+HoldAllocator --> ChannelRegistry : 決定要寫哪幾列通知
+CirculationService --> HoldAllocator : 歸還
+CirculationService --> HoldService : 取書
+HoldAllocator ..> SendHoldNotificationJob : 提交後入列
+SendHoldNotificationJob --> ChannelRegistry
+ChannelRegistry --> NotificationChannel
+NotificationChannel <|.. EmailChannel
+NotificationChannel <|.. SmsChannel
+EmailChannel --> Mailer
+SmsChannel --> SmsGateway
+
+note bottom of SmsChannel #F3E5F5
+  <<假設>> A1：簡訊服務收到相同的
+  冪等鍵時不會重發（見假設表）
+end note
+
+legend right
+  綠：本變更新增　黃：本變更修改　灰：外部（只列本變更呼叫的方法）
+  紫色虛線：依據的前提是假設
+  例外類別不畫，錯誤碼見 D2-2 的表格
+endlegend
+@enduml

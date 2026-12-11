@@ -1,0 +1,46 @@
+@startuml d2-3-sequence
+' 回答：逾期和取書同時發生時，誰寫得進去、輸的一方看到什麼（情況 (2)）。
+!include _style.iuml
+title D2-3 循序圖｜逾期排程先寫入時，館員那一頭的取書怎麼收尾
+
+actor "館員\n（櫃台系統）" as Librarian
+participant "取書借出\nCirculationService" as Checkout <<changed>>
+participant "HoldService" as Svc <<new>>
+participant "逾期收回\nExpireHoldsJob" as Expire <<new>>
+participant "HoldRepository" as Repo <<new>>
+participant "指派下一位\nHoldAllocator" as Allocate <<new>>
+database "holds" as Holds
+
+Expire -> Repo : expiredIds(now)
+Librarian -> Checkout : checkout(copyId, readerId)
+Checkout -> Svc : fulfill(copyId, readerId)
+Expire -> Repo : closeIfReady(holdId, expired)
+Repo -> Holds : UPDATE … WHERE status = 'ready'
+Holds --> Repo : 1 筆：逾期寫進去了
+Expire -> Allocate : assignNext(copyId)
+note right of Allocate : 改保留給下一位或上架（見 D1）
+Svc -> Repo : closeIfReady(holdId, fulfilled)
+Repo -> Holds : UPDATE … WHERE status = 'ready'
+Holds --> Repo : 0 筆：別人先寫了
+Svc -> Svc : 重讀狀態：expired
+Svc --> Checkout : HOLD_EXPIRED
+Checkout --> Librarian : 不建立借閱，畫面提示保留已過期　［D2-G1］
+
+note over Repo, Holds
+  <code>
+  -- 精簡版：closeIfReady
+  UPDATE holds
+     SET status = :status, closed_at = NOW()
+   WHERE id = :hold_id AND status = 'ready';
+  -- 回傳受影響筆數：1＝寫進去，0＝別人先寫了
+  </code>
+end note
+
+legend right
+  **放棄的做法**
+  (1) 先查狀態再更新：查與寫之間另一方寫入，
+      兩方都以為自己贏了，複本被處理兩次。
+  (2) 逾期排程用一句 UPDATE 批次寫入：只拿得到總筆數，
+      不知道哪幾筆是自己寫進去的，改派時無從判斷。
+endlegend
+@enduml

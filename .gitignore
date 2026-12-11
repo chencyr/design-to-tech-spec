@@ -1,0 +1,4 @@
+# 產生的 HTML：在本機用 scripts/build.py 產生
+examples/*/index.html
+__pycache__/
+.DS_Store

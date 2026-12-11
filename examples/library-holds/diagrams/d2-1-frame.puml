@@ -1,0 +1,53 @@
+@startuml d2-1-frame
+' D2 的破題圖：三個執行單元會搶著結束同一筆保留中的預約。
+' 節點名稱與 O-02、O-03 一致；條件和時間順序留給 D2-2、D2-3。
+!include _style.iuml
+top to bottom direction
+title D2-1 破題｜取書、逾期、取消都可能結束同一筆保留中的預約，只有先寫入的那一方能動複本
+
+actor "館員\n（櫃台系統）" as Librarian
+actor "排程器" as Clock
+actor "讀者\n（網站、App）" as Reader
+
+boundary "櫃台 API" as DeskApi <<changed>>
+boundary "expire_holds\n（每 5 分鐘）" as ExpireCron <<new>>
+boundary "預約 API" as HoldApi <<new>>
+
+control "取書借出\n〔D2〕" as Checkout <<changed>>
+control "逾期收回\n〔D2〕" as Expire <<new>>
+control "取消預約" as Cancel <<new>>
+control "指派下一位\n〔D1〕" as Allocate <<new>>
+
+entity "holds" as Holds <<new>> #line:1565C0;line.bold
+entity "copies" as Copies <<changed>>
+entity "loans" as Loans
+
+Librarian --> DeskApi
+Clock --> ExpireCron
+Reader --> HoldApi
+DeskApi --> Checkout
+ExpireCron --> Expire
+HoldApi --> Cancel
+Checkout --> Holds : (A) 寫入「已取書」
+Expire --> Holds : (B) 寫入「逾期」
+Cancel --> Holds : (C) 寫入「已取消」
+Checkout --> Loans : (A) 寫進去才建立借閱
+Expire --> Allocate : (B) 寫進去才改派
+Cancel --> Allocate : (C) 寫進去才改派
+Allocate --> Copies : 改保留給下一位或上架
+
+note right of Holds
+  三條路都用條件式更新
+  「只在保留中時寫得進去」，
+  先寫入的生效，後到的什麼都不做。
+end note
+
+legend right
+  粗藍框：這個設計重點的爭用點
+  綠：本變更新增　黃：本變更修改　白：既有
+  ——
+  展開細節：
+  D2-2 狀態圖：每一條路寫進去、沒寫進去時各做什麼
+  D2-3 循序圖：逾期和取書同時發生的時間線
+endlegend
+@enduml

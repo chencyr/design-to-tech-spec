@@ -1,0 +1,53 @@
+@startuml d1-1-sequence
+' D1 只有一張展開圖，不畫破題圖。
+' 回答：鎖住什麼、從哪裡鎖到哪裡、兩個複本同時歸還時誰拿到哪一位（情況 (1)），以及交接給 worker 的時機（情況 (3)）。
+!include _style.iuml
+title D1-1 循序圖｜同一本書的兩個複本同時歸還：各自鎖一位候補者，通知等交易提交後才入列
+
+participant "歸還\nCirculationService\n（複本 A）" as Return <<changed>>
+participant "指派下一位\nHoldAllocator\n（複本 A）" as Allocate <<new>>
+participant "HoldRepository" as Repo <<new>>
+participant "ChannelRegistry" as Registry <<new>>
+database "holds" as Holds
+database "copies" as Copies
+database "hold_notifications" as Notifications
+queue "通知佇列" as NotifyQueue
+
+group 複本 A 的歸還交易
+  Return -> Copies : 結束借閱，鎖複本 A 的列
+  Return -> Allocate : assignNext(copyId)
+  Allocate -> Repo : lockFirstWaiting(bookId)
+  Repo -> Holds : SELECT … FOR UPDATE SKIP LOCKED
+  note right of Holds
+    同時歸還的複本 B 跳過被鎖的這一位，
+    拿到排第二的讀者　［D1-G2］
+  end note
+  Holds --> Repo : queued_at 最早的等待中預約　［D1-G1］
+  Allocate -> Holds : status = ready，expires_at = 現在 + 48 小時
+  Allocate -> Copies : status = on_hold_shelf，held_for_hold_id
+  Allocate -> Registry : channelsFor(reader)
+  Allocate -> Notifications : 每個管道寫一列（pending、新的冪等鍵）
+end
+Return -> NotifyQueue : 交易提交後才入列　［D1-G3］
+
+note over Return, Repo
+  <code>
+  -- 精簡版：lockFirstWaiting
+  SELECT id FROM holds
+   WHERE book_id = :book_id AND status = 'waiting'
+   ORDER BY queued_at, id
+   LIMIT 1
+   FOR UPDATE SKIP LOCKED;
+  -- 沒有等待中的預約：複本上架　［D1-G4］
+  </code>
+end note
+
+legend right
+  **放棄的做法**
+  (1) 不加 SKIP LOCKED：複本 B 會等複本 A 的交易提交，
+      重讀後那一位已不是等待中，查詢回空，複本 B 被上架，
+      但其實還有人在等。
+  (2) 交易內直接呼叫通知服務：交易回滾時讀者已收到「書到了」。
+  (3) 歸還後由排程掃描指派：最多晚 5 分鐘，書會先被放回書架借走。
+endlegend
+@enduml

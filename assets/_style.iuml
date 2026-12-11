@@ -1,0 +1,42 @@
+' 所有圖共用的樣式（references/diagrams.md「標記與表示法」）
+' 每張圖第一行 @startuml 之後用 !include _style.iuml 引入
+' 填色只表示變更狀態：綠＝新增、黃＝修改、灰＝外部（其他變更、框架或其他模組提供）、白＝既有
+' 外框表示其他意思（用 inline style 加在元素上）：
+'   焦點：粗藍框        #line:1565C0;line.bold
+'   刪除：紅色虛線框    #line:C62828;line.dashed（另加 <<removed>>）
+'   未決：橘色虛線框    #line:E65100;line.dashed（另加 <<未決>>，說明註記用 #FFF3E0 底色）
+'   假設：紫色虛線框    #line:7B1FA2;line.dashed（另加 <<假設>>，說明註記用 #F3E5F5 底色）
+skinparam shadowing false
+' 字型：macOS 用 PingFang TC；其他系統改成 Noto Sans CJK TC 這類有繁體中文的字型
+skinparam defaultFontName "PingFang TC"
+skinparam defaultFontSize 13
+skinparam titleFontSize 16
+skinparam ArrowColor #555555
+skinparam LegendBackgroundColor #FAFAFA
+skinparam LegendBorderColor #BBBBBB
+
+skinparam boundaryBackgroundColor<<new>> #C8E6C9
+skinparam controlBackgroundColor<<new>> #C8E6C9
+skinparam entityBackgroundColor<<new>> #C8E6C9
+skinparam boundaryBackgroundColor<<changed>> #FFF3C4
+skinparam controlBackgroundColor<<changed>> #FFF3C4
+skinparam boundaryBackgroundColor<<ext>> #EEEEEE
+skinparam boundaryBorderColor<<ext>> #9E9E9E
+skinparam controlBackgroundColor<<ext>> #EEEEEE
+skinparam controlBorderColor<<ext>> #9E9E9E
+skinparam entityBackgroundColor<<ext>> #EEEEEE
+
+skinparam classBackgroundColor<<new>> #E8F5E9
+skinparam classBorderColor<<new>> #43A047
+skinparam classBackgroundColor<<changed>> #FFFDE7
+skinparam classBorderColor<<changed>> #F9A825
+skinparam classBackgroundColor<<ext>> #F5F5F5
+skinparam classBorderColor<<ext>> #9E9E9E
+
+skinparam participantBackgroundColor<<new>> #C8E6C9
+skinparam participantBackgroundColor<<ext>> #EEEEEE
+skinparam participantBackgroundColor<<changed>> #FFF3C4
+
+skinparam packageBackgroundColor<<new>> #F1F8E9
+skinparam packageBackgroundColor<<changed>> #FFFDE7
+skinparam packageBackgroundColor<<ext>> #F5F5F5

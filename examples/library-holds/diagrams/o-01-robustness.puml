@@ -1,0 +1,57 @@
+@startuml o-01-robustness
+' 總覽穩健圖：整份文件的破題。只畫觸發來源、執行單元、核心資料表；
+' 「預約與取消」「歸還與取書」在這裡各合成一個節點，拆開後的樣子見 O-02。
+!include _style.iuml
+left to right direction
+title O-01 穩健圖｜預約候補全貌：誰觸發、誰執行、寫到哪裡
+
+actor "讀者\n（網站、App）" as Reader
+actor "館員\n（櫃台系統）" as Librarian
+actor "排程器" as Clock
+
+boundary "預約 API" as HoldApi <<new>>
+boundary "櫃台 API" as DeskApi <<changed>>
+boundary "expire_holds\n（每 5 分鐘）" as ExpireCron <<new>>
+boundary "通知佇列" as NotifyQueue
+
+control "預約與取消" as HoldWork <<new>>
+control "歸還與取書" as DeskWork <<changed>>
+control "逾期收回\n〔D2〕" as Expire <<new>>
+control "指派下一位\n〔D1〕" as Allocate <<new>>
+control "發送通知（worker）\n〔D3〕" as Notifier <<new>>
+
+entity "holds\n〔D2〕" as Holds <<new>>
+entity "copies" as Copies <<changed>>
+entity "hold_notifications" as Notifications <<new>>
+
+Reader --> HoldApi
+Librarian --> DeskApi
+Clock --> ExpireCron
+
+HoldApi --> HoldWork
+HoldWork --> Holds : 建立、取消
+HoldWork --> Allocate : 取消保留中的預約
+DeskApi --> DeskWork
+DeskWork --> Copies : 歸還、借出
+DeskWork --> Holds : 取書
+DeskWork --> Allocate : 歸還
+ExpireCron --> Expire
+Expire --> Holds : 寫入「逾期」
+Expire --> Allocate : 改派
+Allocate --> Holds : 寫入「保留中」
+Allocate --> Copies : 放上保留架
+Allocate --> Notifications : 寫通知列
+Allocate --> NotifyQueue : 提交後入列
+NotifyQueue --> Notifier
+Notifier --> Notifications : 讀取、更新
+
+legend right
+  實現 feature：H01 H02 H03 H04 H05 H06
+  綠：本變更新增　黃：本變更修改　白：既有
+  ——
+  本圖是總覽，展開見：
+  O-02 預約、取消、歸還、取書
+  O-03 逾期與通知
+  〔Dn〕：展開見該設計重點
+endlegend
+@enduml

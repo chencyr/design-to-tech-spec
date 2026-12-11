@@ -1,0 +1,57 @@
+@startuml d3-1-class
+' 回答：新增一種管道要實作哪些方法、要在哪裡登記（情況 (6)）。
+' D3 只牽涉通知 worker 一個執行單元，不畫破題圖。
+!include _style.iuml
+skinparam classAttributeIconSize 0
+hide empty members
+title D3-1 類別圖｜新增一種通知管道：實作一個類別，再登記兩處
+
+interface NotificationChannel <<new>> #line:1565C0;line.bold {
+  +key(): string
+  +supports(reader: Reader): bool
+  +send(hold: Hold, reader: Reader, idempotencyKey)
+}
+class EmailChannel <<new>>
+class SmsChannel <<new>> <<假設>> #line:7B1FA2;line.dashed
+class ChannelRegistry <<new>> {
+  +channelsFor(reader: Reader): array
+  +get(key): NotificationChannel
+}
+class SmsGateway <<ext>> {
+  +send(phone, text, idempotencyKey)
+}
+
+NotificationChannel <|.. EmailChannel
+NotificationChannel <|.. SmsChannel
+ChannelRegistry --> NotificationChannel : 依 key 登記
+SmsChannel --> SmsGateway
+
+note left of SmsChannel
+  <code>
+  // 精簡版：省略 namespace 與 use
+  class SmsChannel implements NotificationChannel {
+    public function key(): string { return 'sms'; }
+    public function supports(Reader $r): bool {
+      return $r->phone !== null;
+    }
+    public function send(Hold $hold, Reader $r, string $key) {
+      $this->gateway->send($r->phone, $this->text($hold), $key);
+    }
+  }
+  </code>
+end note
+
+note bottom of ChannelRegistry
+  **完整版**：新增一種管道要動的地方
+  |= 位置 |= 要做的事 |
+  | NotificationChannel 實作 | 實作 key、supports、send 三個方法 |
+  | ChannelRegistry | 在建構時登記這個類別 |
+  | readers.notify_channels | 允許的值加上新的 key |
+  不用改：指派時寫幾列、worker 的重試與冪等、通知狀態　［D3-G1］
+end note
+
+legend right
+  粗藍框：擴充點
+  紫色虛線：<<假設>> A1，簡訊服務收到相同的冪等鍵時不會重發
+endlegend
+@enduml

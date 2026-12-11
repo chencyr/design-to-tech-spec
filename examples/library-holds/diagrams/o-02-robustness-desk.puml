@@ -1,0 +1,50 @@
+@startuml o-02-robustness-desk
+' 切片：讀者與館員觸發的路徑。主場：建立預約、取消預約、歸還、取書借出。
+!include _style.iuml
+left to right direction
+title O-02 穩健圖｜本圖範圍：預約、取消、歸還、取書（讀者、館員）
+
+actor "讀者\n（網站、App）" as Reader
+actor "館員\n（櫃台系統）" as Librarian
+
+boundary "預約 API" as HoldApi <<new>>
+boundary "櫃台 API" as DeskApi <<changed>>
+
+control "建立預約" as Place <<new>>
+control "取消預約" as Cancel <<new>>
+control "歸還" as Return <<changed>>
+control "取書借出\n〔D2〕" as Checkout <<changed>>
+control "指派下一位\n〔D1〕" as Allocate <<new>>
+
+entity "holds" as Holds <<new>>
+entity "copies" as Copies <<changed>>
+entity "loans" as Loans
+entity "hold_notifications" as Notifications <<new>>
+entity "readers" as Readers <<changed>>
+
+Reader --> HoldApi
+Librarian --> DeskApi
+HoldApi --> Place
+HoldApi --> Cancel
+DeskApi --> Return
+DeskApi --> Checkout
+
+Place --> Holds : 檢查有效筆數，寫入「等待中」
+Cancel --> Holds : 寫入「已取消」
+Cancel --> Allocate : 原本是「保留中」才改派
+Return --> Loans : 結束借閱
+Return --> Allocate : 同一個交易
+Checkout --> Holds : 寫入「已取書」
+Checkout --> Loans : 建立借閱
+Checkout --> Copies : 改成借出
+Allocate --> Holds : 第一位寫入「保留中」
+Allocate --> Copies : 放上保留架
+Allocate --> Readers : 讀通知設定
+Allocate --> Notifications : 每個管道寫一列通知
+
+legend right
+  綠：本變更新增　黃：本變更修改　白：既有
+  〔Dn〕：展開見該設計重點
+  入列與發送見 O-03
+endlegend
+@enduml

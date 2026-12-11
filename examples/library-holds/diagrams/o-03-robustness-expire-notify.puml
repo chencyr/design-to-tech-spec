@@ -1,0 +1,44 @@
+@startuml o-03-robustness-expire-notify
+' 切片：排程器與 worker 觸發的路徑。主場：逾期收回、發送通知、通知管道。
+!include _style.iuml
+top to bottom direction
+title O-03 穩健圖｜本圖範圍：逾期與通知（排程器、worker）
+
+actor "排程器" as Clock
+
+boundary "expire_holds\n（每 5 分鐘）" as ExpireCron <<new>>
+boundary "通知佇列" as NotifyQueue
+boundary "郵件服務" as MailApi <<ext>>
+boundary "簡訊服務" as SmsApi <<ext>>
+
+control "逾期收回\n〔D2〕" as Expire <<new>>
+control "指派下一位\n〔D1〕" as Allocate <<new>>
+control "發送通知（worker）" as Notifier <<new>>
+control "通知管道\nEmail、簡訊\n〔D3〕" as Channels <<new>>
+
+entity "holds" as Holds <<new>>
+entity "copies" as Copies <<changed>>
+entity "hold_notifications" as Notifications <<new>>
+entity "readers" as Readers <<changed>>
+
+Clock --> ExpireCron
+ExpireCron --> Expire
+Expire --> Holds : 寫入「逾期」
+Expire --> Allocate : 寫進去才改派
+Allocate --> Holds : 第一位寫入「保留中」
+Allocate --> Copies : 放上保留架或上架
+Allocate --> Readers : 讀通知設定
+Allocate --> Notifications : 每個管道寫一列通知
+Allocate --> NotifyQueue : 提交後入列
+NotifyQueue --> Notifier
+Notifier --> Notifications : 讀取、更新狀態
+Notifier --> Readers : 讀聯絡方式
+Notifier --> Channels : 用這一列的管道發送
+Channels --> MailApi
+Channels --> SmsApi
+
+legend right
+  綠：本變更新增　黃：本變更修改　灰：外部系統　白：既有
+  〔Dn〕：展開見該設計重點
+endlegend
+@enduml

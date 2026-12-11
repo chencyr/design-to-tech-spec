@@ -1,0 +1,43 @@
+@startuml d2-2-state
+' 回答：誰寫得進去、誰輸、輸的一方怎麼處理（情況 (2)）。
+' 這張是 holds 生命週期的主場圖；「會結束保留中預約的三條路」完整版表格放這裡。
+!include _style.iuml
+hide empty description
+title D2-2 狀態圖｜一筆預約怎麼結束，寫不進去的一方做什麼
+
+state "waiting\n等待中" as Waiting
+state "ready\n保留中" as Ready #line:1565C0;line.bold
+state "fulfilled\n已取書" as Fulfilled
+state "expired\n逾期" as Expired <<未決>> #FFF3E0;line:E65100;line.dashed
+state "cancelled\n已取消" as Cancelled
+
+[*] --> Waiting : 建立預約：有效筆數 < 5
+Waiting --> Ready : 指派下一位：lockFirstWaiting
+Waiting --> Cancelled : 取消預約
+Ready --> Fulfilled : (A) 取書借出：closeIfReady
+Ready --> Expired : (B) 逾期收回：closeIfReady
+Ready --> Cancelled : (C) 取消預約：closeIfReady
+
+note right of Ready
+  **完整版**：會結束保留中預約的三條路
+  |= 路徑 |= 寫進去時 |= 沒寫進去時 |
+  | (A) 取書借出 | 建立借閱，複本借出 | 不建立借閱，回錯誤碼［D2-G1］ |
+  | (B) 逾期收回 | assignNext：改派或上架 | 略過［D2-G3］ |
+  | (C) 取消預約 | assignNext：改派或上架 | 回 HOLD_ALREADY_CLOSED |
+  寫入都附 status = 'ready'：先寫的生效，後到的回 0 筆。
+  只有寫進去的一方呼叫 assignNext，
+  所以下一位只會被指派一次［D2-G2］。
+  (A) 的錯誤碼：HOLD_EXPIRED、HOLD_CANCELLED
+end note
+
+note bottom of Expired #FFF3E0
+  <<未決>> Q1：逾期未取要不要記違規點數？
+  Implement Feature Spec Doc 沒有寫。
+  要記的話，(B) 寫進去時多一個步驟。
+end note
+
+legend right
+  粗藍框：被搶著結束的狀態
+  橘色虛線：有未決事項
+endlegend
+@enduml
