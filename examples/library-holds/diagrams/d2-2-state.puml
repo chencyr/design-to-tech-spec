@@ -31,7 +31,7 @@ note right of Ready
 end note
 
 note bottom of Expired #FFF3E0
-  <<未決>> Q1：逾期未取要不要記違規點數？
+  <<未決>> Q-01：逾期未取要不要記違規點數？
   Implement Feature Spec Doc 沒有寫。
   要記的話，(B) 寫進去時多一個步驟。
 end note

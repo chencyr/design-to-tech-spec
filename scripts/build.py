@@ -8,6 +8,8 @@
   (1) diagrams/*.puml → out/*.svg（PlantUML，需要 Graphviz）
   (2) 跑 check.py，結果寫進 index.md 的 <!-- check-results:start --> 和 <!-- check-results:end --> 之間
   (3) index.md → index.html（pandoc；SVG 內嵌，單一檔案）。沒有 pandoc 時略過這一步，index.md 本身仍可閱讀
+      每張圖下方附收起的 PlantUML 原始碼，頁首附給接手 agent 的閱讀說明：
+      agent 把網頁轉成純文字時，SVG 只剩空殼，圖裡的節點、類別、欄位要靠原始碼才讀得到
 
 index.md 用一般的 markdown 圖片語法放圖：![O-01 穩健圖](out/o-01-robustness.svg)
 每一張 .puml 都要放進 index.md，否則中止。
@@ -40,7 +42,22 @@ code { background: var(--bg-soft); padding: 1px 5px; border-radius: 4px; font-si
 .figure .tools { font-size: 14px; color: var(--muted); margin-top: 8px; }
 .figure .tools a { color: var(--accent); }
 .meta { color: var(--muted); font-size: 14px; }
+details.src { margin-top: 8px; font-size: 14px; }
+details.src summary, details.agent-note summary { cursor: pointer; color: var(--muted); }
+details.src pre { background: var(--bg-soft); padding: 10px 12px; border-radius: 6px; overflow: auto;
+                  max-height: 60vh; font-size: 13px; line-height: 1.5; }
+details.agent-note { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 14px; margin: 0 0 24px;
+                     font-size: 14px; color: var(--muted); }
 """
+
+AGENT_NOTE = """<details class="agent-note"><summary>給接手 AI agent 的閱讀說明</summary>
+<ul>
+<li>正本是同一個目錄的 <code>index.md</code> 與 <code>diagrams/*.puml</code>；這個 HTML 由 <code>build.py</code> 產生。</li>
+<li>圖的內容以每張圖下方的「PlantUML 原始碼」為準，SVG 只是畫出來的樣子。</li>
+<li>變更標記：<code>&lt;&lt;new&gt;&gt;</code> 本變更新增、<code>&lt;&lt;changed&gt;&gt;</code> 修改、<code>&lt;&lt;removed&gt;&gt;</code> 刪除、<code>&lt;&lt;ext&gt;&gt;</code> 外部系統或框架、<code>&lt;&lt;內部&gt;&gt;</code> 系統內部的觸發來源（例如定時工作），沒有標記的是既有。</li>
+<li><code>&lt;&lt;未決&gt;&gt;</code> 後面的編號（Q-01…）對到第 7 節的未決表，<code>&lt;&lt;假設&gt;&gt;</code> 後面的編號（A-01…）對到假設表；〔D2〕 是設計重點編號，［D2-G1］ 標在保證條件成立的那一步。</li>
+<li>只有標「已確認」的是定案。「建議」「假設」「未決」都還不是決定，不要當成已確認照做。</li>
+</ul></details>"""
 
 IMG = re.compile(r'(?:<p>\s*)?(?:<figure>\s*)?<img src="out/([\w-]+)\.svg"[^>]*>(?:\s*<figcaption>.*?</figcaption>)?'
                  r'(?:\s*</figure>)?(?:\s*</p>)?', re.S)
@@ -66,7 +83,7 @@ def render_svgs(doc):
     return {p.stem: out / f"{p.stem}.svg" for p in pumls}
 
 
-def figure(stem, svg_path):
+def figure(stem, svg_path, puml_path):
     svg = svg_path.read_text(encoding="utf-8")
     svg = re.sub(r'^<\?xml[^>]*\?>', '', svg).strip()
     # 縮放到版面寬度，但不超過原尺寸：拿掉固定寬高，改用 viewBox
@@ -77,9 +94,12 @@ def figure(stem, svg_path):
     head = re.sub(r'\sstyle="[^"]*"', '', head)
     head = head[:-1] + f' style="width:100%;max-width:{native:.0f}px;height:auto;">'
     svg = head + svg[head_end:]
+    src = html.escape(puml_path.read_text(encoding="utf-8").rstrip())
     return (f'<div class="figure" id="fig-{stem}"><div class="scroll">{svg}</div>'
             f'<div class="tools">原始檔 <code>diagrams/{stem}.puml</code>｜'
-            f'<a href="out/{stem}.svg" target="_blank">在新分頁開啟原尺寸</a></div></div>')
+            f'<a href="out/{stem}.svg" target="_blank">在新分頁開啟原尺寸</a></div>'
+            f'<details class="src"><summary>PlantUML 原始碼（{stem}.puml）</summary>'
+            f'<pre><code>{src}</code></pre></details></div>')
 
 
 def main():
@@ -116,7 +136,8 @@ def main():
     md = re.sub(r'^---\n.*?\n---\n', '', md, flags=re.S)
     body = subprocess.run(["pandoc", "-f", "gfm", "-t", "html", "--wrap=none"], input=md,
                           capture_output=True, text=True, check=True).stdout
-    body = IMG.sub(lambda m: figure(m.group(1), svgs[m.group(1)]), body)
+    body = IMG.sub(lambda m: figure(m.group(1), svgs[m.group(1)], doc / "diagrams" / f"{m.group(1)}.puml"), body)
+    body = body.replace("</h1>", "</h1>" + AGENT_NOTE, 1)
     title_m = re.search(r'^# (.+)$', md, re.M)
     title = title_m.group(1) if title_m else doc.name
     page = f"""<!DOCTYPE html>

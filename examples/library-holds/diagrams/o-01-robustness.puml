@@ -7,7 +7,7 @@ title O-01 穩健圖｜預約候補全貌：誰觸發、誰執行、寫到哪裡
 
 actor "讀者\n（網站、App）" as Reader
 actor "館員\n（櫃台系統）" as Librarian
-actor "排程器" as Clock
+actor "Scheduler\n系統排程（每 5 分鐘）" as Clock <<內部>>
 
 boundary "預約 API" as HoldApi <<new>>
 boundary "櫃台 API" as DeskApi <<changed>>
@@ -48,6 +48,7 @@ Notifier --> Notifications : 讀取、更新
 legend right
   實現 feature：H01 H02 H03 H04 H05 H06
   綠：本變更新增　黃：本變更修改　白：既有
+  青綠 <<內部>>：系統內部的定時工作，在應用程式的排程裡執行
   ——
   本圖是總覽，展開見：
   O-02 預約、取消、歸還、取書

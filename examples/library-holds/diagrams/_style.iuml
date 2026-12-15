@@ -1,6 +1,8 @@
 ' 所有圖共用的樣式（references/diagrams.md「標記與表示法」）
 ' 每張圖第一行 @startuml 之後用 !include _style.iuml 引入
-' 填色只表示變更狀態：綠＝新增、黃＝修改、灰＝外部（其他變更、框架或其他模組提供）、白＝既有
+' 填色只表示變更狀態：綠＝新增、黃＝修改、灰＝外部（其他系統、其他變更、框架）、白＝既有
+' 同一次變更裡其他模組的類別不算外部，保留原本的標記
+' 青綠色 actor <<內部>>：系統內部的定時工作（計時器、排程），標籤第一行寫程式碼裡的名稱
 ' 外框表示其他意思（用 inline style 加在元素上）：
 '   焦點：粗藍框        #line:1565C0;line.bold
 '   刪除：紅色虛線框    #line:C62828;line.dashed（另加 <<removed>>）
@@ -14,6 +16,10 @@ skinparam titleFontSize 16
 skinparam ArrowColor #555555
 skinparam LegendBackgroundColor #FAFAFA
 skinparam LegendBorderColor #BBBBBB
+
+skinparam actorBackgroundColor<<內部>> #E0F2F1
+skinparam actorBorderColor<<內部>> #00897B
+skinparam actorStereotypeFontColor #00897B
 
 skinparam boundaryBackgroundColor<<new>> #C8E6C9
 skinparam controlBackgroundColor<<new>> #C8E6C9

@@ -1,10 +1,10 @@
 @startuml o-03-robustness-expire-notify
-' 切片：排程器與 worker 觸發的路徑。主場：逾期收回、發送通知、通知管道。
+' 切片：系統排程與 worker 觸發的路徑。主場：逾期收回、發送通知、通知管道。
 !include _style.iuml
 top to bottom direction
-title O-03 穩健圖｜本圖範圍：逾期與通知（排程器、worker）
+title O-03 穩健圖｜本圖範圍：逾期與通知（系統排程、worker）
 
-actor "排程器" as Clock
+actor "Scheduler\n系統排程（每 5 分鐘）" as Clock <<內部>>
 
 boundary "expire_holds\n（每 5 分鐘）" as ExpireCron <<new>>
 boundary "通知佇列" as NotifyQueue
@@ -39,6 +39,7 @@ Channels --> SmsApi
 
 legend right
   綠：本變更新增　黃：本變更修改　灰：外部系統　白：既有
+  青綠 <<內部>>：系統內部的定時工作，在應用程式的排程裡執行
   〔Dn〕：展開見該設計重點
 endlegend
 @enduml

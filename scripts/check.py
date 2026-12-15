@@ -34,7 +34,7 @@ MAX_W = PAGE_WIDTH * BASE_FONT / MIN_FONT  # 1,430px：縮到頁寬後，13px �
 TYPE_OF = {"robustness": "robustness", "frame": "robustness", "class": "class", "sequence": "sequence",
            "activity": "activity", "state": "state", "er": "er"}
 
-LIMITS = {"robustness": {"節點": 15, "連線": 20}, "class": {"類別": 15},
+LIMITS = {"robustness": {"節點": 15, "連線": 20}, "class": {"類別": 15, "模組": 15},
           "sequence": {"參與者": 6, "訊息": 15}, "activity": {"動作": 15, "泳道": 4},
           "state": {"狀態": 8}, "er": {"表": 10}}
 
@@ -145,7 +145,11 @@ class Diagram:
         if self.type == "robustness":
             return {"節點": len(self.elements()), "連線": len(self.robustness_edges())}
         if self.type == "class":
-            return {"類別": len(self.classes())}
+            classes = self.classes()
+            packages = re.findall(r'^\s*package\s+', self.text, re.M)
+            if not classes and packages:  # 模組總覽：只畫模組和依賴
+                return {"模組": len(packages)}
+            return {"類別": len(classes)}
         if self.type == "sequence":
             el = self.elements()
             return {"參與者": len(el), "訊息": sum(1 for a, _, b in self.links() if a in el and b in el)}
@@ -278,6 +282,15 @@ def resolve_base(repo, rev, target, base):
 
 # ---------- 主程式 ----------
 
+def first_sentence(text, limit=80):
+    """未決摘要只列問題那一句；太長才截，截之前拿掉反引號，避免切在程式碼標記中間。"""
+    m = re.search(r"[。？?]", text)  # 問句保留問號，敘述句去掉句號
+    head = (text[:m.end()] if m and m.group() != "。" else text[:m.start()] if m else text).strip()
+    if len(head) > limit:
+        head = head.replace("`", "")[:limit] + "…"
+    return head
+
+
 def run_checks(doc, repo, rev, base, cfg, lang_note):
     diagrams = [Diagram(p) for p in sorted((doc / "diagrams").glob("*.puml"))]
     if not diagrams:
@@ -327,10 +340,11 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
         return ms
 
     all_methods = set().union(*cls_methods.values()) if cls_methods else set()
-    results = []  # (編號, 檢查, 時機, 類型, 問題清單 或 None＝未執行, 備註)
+    results = []  # (編號, 檢查, 時機, 類型, 問題清單 或 None＝未執行, 備註, 不適用的原因)
 
-    def add(no, title, when, kind, problems, note=""):
-        results.append((no, title, when, kind, problems, note))
+    def add(no, title, when, kind, problems, note="", na=None):
+        """na：檢查對象是 0 個時的原因。沒有東西可查不算通過，報告寫「不適用」。"""
+        results.append((no, title, when, kind, problems, note, na if problems == [] else None))
 
     ad = repo.ad if repo else None
 
@@ -354,7 +368,7 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
             ta, tb = el[a]["kind"], el[b]["kind"]
             if frozenset([ta, tb]) not in allowed:
                 probs.append(f"{d.name}：{el[a]['lines'][0]}（{ta}）→ {el[b]['lines'][0]}（{tb}）")
-    add(1, "穩健圖的連線符合規則", "設計", "阻擋", probs, f"{n} 條連線")
+    add(1, "穩健圖的連線符合規則", "設計", "阻擋", probs, f"{n} 條連線", None if n else "沒有穩健圖的連線")
 
     # 2 循序圖訊息 → 類別圖方法
     probs, n = [], 0
@@ -374,7 +388,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
                 probs.append(f"{d.name}：參與者「{el[to]['lines'][0]}」對不到類別圖上的類別（訊息 `{m.group(1)}`）")
             elif m.group(1) not in methods_of(cls):
                 probs.append(f"{d.name}：`{cls}.{m.group(1)}()` 不在類別圖")
-    add(2, "循序圖的訊息，在類別圖上找得到對應方法", "設計", "阻擋", probs, f"{n} 則訊息")
+    add(2, "循序圖的訊息，在類別圖上找得到對應方法", "設計", "阻擋", probs, f"{n} 則訊息",
+        None if n else "沒有呼叫方法的循序圖訊息")
 
     # 3 狀態圖、活動圖提到的方法 → 類別圖
     probs, n = [], 0
@@ -387,7 +402,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
             n += 1
             if ident not in all_methods and not is_declared(ident):
                 probs.append(f"{d.name}：`{ident}`")
-    add(3, "狀態圖、活動圖提到的方法，在類別圖上找得到", "設計", "可宣告", probs, f"{n} 個方法")
+    add(3, "狀態圖、活動圖提到的方法，在類別圖上找得到", "設計", "可宣告", probs, f"{n} 個方法",
+        None if n else "狀態圖、活動圖沒有提到方法")
 
     # 4 穩健圖的資料表 → ER
     er = set().union(*[d.er_tables() for d in diagrams])
@@ -402,7 +418,7 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
                 n += 1
                 if t not in er and not is_declared(t):
                     probs.append(f"{d.name}：`{t}`")
-    add(4, "穩健圖的資料表，在 ER 圖上找得到", "設計", "可宣告", probs, f"{n} 處")
+    add(4, "穩健圖的資料表，在 ER 圖上找得到", "設計", "可宣告", probs, f"{n} 處", None if n else "穩健圖沒有資料表")
 
     # 5 範圍清單 → 概觀圖
     scope = tables_with(md_body, "類型")
@@ -429,7 +445,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
             n += 1
             if nm not in ov_text:
                 probs.append(f"{d.name}：「{nm}」")
-    add(6, "細節圖的元素，在概觀圖上找得到", "設計", "阻擋", probs, f"{n} 個元素")
+    add(6, "細節圖的元素，在概觀圖上找得到", "設計", "阻擋", probs, f"{n} 個元素",
+        None if n else ("細節圖沒有可比對的元素" if any(not d.overview for d in diagrams) else "還沒有細節圖"))
 
     # 7 同一個 alias 在各圖標籤第一行一致
     seen, probs = {}, []
@@ -464,7 +481,7 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
     for t in tables_with(md_body, "編號"):
         for row in t[1]:
             if row[0].startswith("Q") and "未決" in row[-1]:
-                probs.append(f"{row[0]}：{row[1][:40]}…")
+                probs.append(f"{row[0]}：{first_sentence(row[1])}")
     add(9, "沒有殘留的未決項目", "設計定案", "阻擋", probs)
 
     # 10 類別與方法存在於程式碼
@@ -532,7 +549,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
         removed = [(d.name, m.group(1)) for d in diagrams for m in re.finditer(r'(\w+)[^\n]*<<removed>>', d.text)]
         probs = [f"{dn}：`{name}`" for dn, name in removed
                  if not repo.class_file(base, name) or repo.class_file(rev, name)]
-        add(13, "刪除標記對得上基準版", "實作後", "阻擋", probs, f"{len(removed)} 個刪除標記")
+        add(13, "刪除標記對得上基準版", "實作後", "阻擋", probs, f"{len(removed)} 個刪除標記",
+            None if removed else "沒有刪除標記")
 
     # 14 程式錨點
     if skipped(14):
@@ -547,7 +565,7 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
                     probs.append(f"`{anchor}`：類別找不到")
                 elif meth and not repo.has_method(rev, cls, meth):
                     probs.append(f"`{anchor}`：方法找不到")
-        add(14, "程式錨點在程式碼裡存在", "實作後", "阻擋", probs, f"{n} 個錨點")
+        add(14, "程式錨點在程式碼裡存在", "實作後", "阻擋", probs, f"{n} 個錨點", None if n else "範圍清單沒有程式錨點")
 
     # 15 圖內補充區塊的識別字（不碰語法：在程式碼裡找同樣的字串）
     if skipped(15):
@@ -567,7 +585,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
                     n += 1
                     if not repo.grep_fixed(rev, ident):
                         probs.append(f"{d.name}：`{ident}`")
-        add(15, "圖內區塊寫到的方法、欄位、錯誤碼在程式碼裡存在", "實作後", "阻擋", probs, f"{n} 個識別字")
+        add(15, "圖內區塊寫到的方法、欄位、錯誤碼在程式碼裡存在", "實作後", "阻擋", probs, f"{n} 個識別字",
+            None if n else "圖內區塊沒有要核對的識別字")
 
     # 16 保證條件的測試
     g_tables = [t for t in tables_with(md_body, "編號") if len(t[0]) >= 3 and t[0][2] == "測試"]
@@ -594,27 +613,29 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
                     if not f or not ad.has_method(repo.show(rev, f), tm):
                         probs.append(f"{row[0]}：`{tc}::{tm}` 找不到")
         add(16, "保證條件對應的測試存在", "實作後", "阻擋", probs,
-            f"{n} 條保證條件" + ("；" + "；".join(notes) if notes else ""))
+            f"{n} 條保證條件" + ("；" + "；".join(notes) if notes else ""), None if n else "沒有保證條件")
 
     # 17 所有假設都已查證（「待查證」是假設另外的標示，不是狀態）
     # 撰寫時假設還沒查證是正常的：只擋「圖上的編號不在假設表」，待查證的只列數量
     probs, a_ids, pending = [], set(), []
     for t in tables_with(md_body, "編號"):
         for row in t[1]:
-            if re.fullmatch(r'A\d+', row[0]):
+            if re.fullmatch(r'A-?\d+', row[0]):
                 a_ids.add(row[0])
                 if not row[-1].startswith("已查證"):
                     pending.append(f"{row[0]}：{row[-1]}")
     for d in diagrams:
-        for a in re.findall(r'<<假設>>\s*(A\d+)', d.text):
+        for a in re.findall(r'<<假設>>\s*(A-?\d+)', d.text):
             if a not in a_ids:
                 probs.append(f"{d.name}：{a} 不在假設表")
-    note = f"{len(a_ids)} 個假設"
     if repo:
-        probs += pending
-    elif pending:
-        note += f"；待查證 {len(pending)} 個，跑實作檢核項前要查證完畢"
-    add(17, "所有假設都已查證", "實作後", "阻擋", probs, note)
+        add(17, "所有假設都已查證", "實作後", "阻擋", probs + pending, f"{len(a_ids)} 個假設", None if a_ids else "沒有假設")
+    elif probs:
+        add(17, "所有假設都已查證", "實作後", "阻擋", probs, "設計時核對圖上的假設編號")
+    else:
+        add(17, "所有假設都已查證", "實作後", "阻擋", None,
+            f"設計時：圖上的假設編號都在假設表（通過）。查證：未執行，{len(pending)} 個待查證，跑實作檢核項前要查完"
+            if pending else f"設計時：圖上的假設編號都在假設表（通過）。查證：{len(a_ids)} 個都已查證，實作後再跑一次")
 
     # 18 程式碼新增的類別、資料表都在範圍清單上
     if skipped(18):
@@ -680,7 +701,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
                 n += 1
                 if meth not in on_diagram and not is_declared(meth, f"{name}.{meth}", f"{name}.*"):
                     probs.append(f"`{name}.{meth}()`（呼叫者 {len(callers)} 個檔案，例如 `{callers[0].rsplit('/', 1)[-1]}`）")
-        add(19, "新增類別中被其他類別呼叫的方法，都畫在圖上", "實作後", "可宣告", probs, f"{n} 個被呼叫的方法")
+        add(19, "新增類別中被其他類別呼叫的方法，都畫在圖上", "實作後", "可宣告", probs, f"{n} 個被呼叫的方法",
+            None if n else "新增類別的方法沒有被其他類別呼叫")
 
     # 20 概觀圖的元素上限
     probs, summary = [], []
@@ -699,26 +721,31 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
 
 def render(results, summary, used_decl, declared, unused, header):
     lines = [header, ""]
-    ran = [r for r in results if r[4] is not None]
+    na = [r for r in results if r[6]]
+    ran = [r for r in results if r[4] is not None and not r[6]]
     failed = [r for r in ran if r[4]]
     manual = [r for r in results if r[4] is None and r[5].startswith("人工核對")]
     not_run = [r for r in results if r[4] is None and not r[5].startswith("人工核對")]
     summary_line = f"**執行 {len(ran)} 項，{len(ran) - len(failed)} 項通過，{len(failed)} 項不通過"
     if manual:
         summary_line += f"；{len(manual)} 項要人工核對"
+    if na:
+        summary_line += f"；{len(na)} 項不適用"
     if not_run:
         summary_line += f"；{len(not_run)} 項實作後才跑"
     summary_line += f"。** 用了 {len(used_decl)} 個刻意省略宣告（共 {len(declared)} 個）。"
     lines += [summary_line, "", "| # | 檢查 | 時機 | 類型 | 結果 |", "|---|---|---|---|---|"]
-    for no, title, when, kind, probs, note in results:
-        if probs is None:
+    for no, title, when, kind, probs, note, why_na in results:
+        if why_na:
+            res = f"不適用：{why_na}"
+        elif probs is None:
             res = note
         else:
             res = "通過" if not probs else f"**不通過 {len(probs)} 項**"
             if note:
                 res += f"（{note}）"
         lines.append(f"| {no} | {title} | {when} | {kind} | {res} |")
-    for no, title, when, kind, probs, note in results:
+    for no, title, when, kind, probs, note, _ in results:
         if probs:
             lines += ["", f"**第 {no} 項不通過的內容**", ""] + [f"- {p}" for p in probs]
     if unused:

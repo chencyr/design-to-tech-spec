@@ -83,7 +83,7 @@ EmailChannel --> Mailer
 SmsChannel --> SmsGateway
 
 note bottom of SmsChannel #F3E5F5
-  <<假設>> A1：簡訊服務收到相同的
+  <<假設>> A-01：簡訊服務收到相同的
   冪等鍵時不會重發（見假設表）
 end note
 

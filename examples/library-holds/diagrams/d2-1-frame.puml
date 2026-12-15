@@ -6,7 +6,7 @@ top to bottom direction
 title D2-1 破題｜取書、逾期、取消都可能結束同一筆保留中的預約，只有先寫入的那一方能動複本
 
 actor "館員\n（櫃台系統）" as Librarian
-actor "排程器" as Clock
+actor "Scheduler\n系統排程（每 5 分鐘）" as Clock <<內部>>
 actor "讀者\n（網站、App）" as Reader
 
 boundary "櫃台 API" as DeskApi <<changed>>
@@ -45,6 +45,7 @@ end note
 legend right
   粗藍框：這個設計重點的爭用點
   綠：本變更新增　黃：本變更修改　白：既有
+  青綠 <<內部>>：系統內部的定時工作，在應用程式的排程裡執行
   ——
   展開細節：
   D2-2 狀態圖：每一條路寫進去、沒寫進去時各做什麼

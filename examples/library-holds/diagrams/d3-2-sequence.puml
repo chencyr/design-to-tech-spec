@@ -20,7 +20,7 @@ else status 是 pending
   Notifier -> Channel : send(hold, reader, idempotencyKey)
   Channel -> Gateway : send(phone, text, idempotencyKey)
   note right of Gateway #F3E5F5
-    <<假設>> A1：收到相同的冪等鍵
+    <<假設>> A-01：收到相同的冪等鍵
     不會重發　［D3-G2］
   end note
   alt 成功
