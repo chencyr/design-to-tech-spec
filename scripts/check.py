@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Implement Tech Spec Doc 的自動檢查（20 項，見 references/checks.md）。
+"""Implement Tech Spec Doc 的自動檢查（22 項，見 references/checks.md）。
 
 用法：
   撰寫時（只看文件）：
@@ -45,6 +45,16 @@ MARK_START, MARK_END = "<!-- check-results:start -->", "<!-- check-results:end -
 
 # 前後不是英數或底線：中文字在 Python 的 \w 裡，不能用 \b 切
 A_L, A_R = r"(?<![A-Za-z0-9_])", r"(?![A-Za-z0-9_])"
+
+CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+# 類別圖的元素宣告：名稱可以有點（set separator none 時的 threading.Thread）
+CLASS_DECL = re.compile(r'(abstract(?:\s+class)?|class|interface|enum|struct|protocol|record|dataclass|exception|annotation)'
+                        r'\s+([\w.]+)((?:\s+<<[^>]+>>)*)([^{]*)(\{)?\s*$')
+# 類別圖裡不該出現的元素：拿來代替類別的方塊
+NON_CLASS = ("rectangle", "component", "card", "node", "agent", "artifact", "folder", "frame", "cloud", "storage",
+             "usecase", "object", "map", "actor", "boundary", "control", "entity", "database", "queue",
+             "collections", "file", "stack", "hexagon", "person")
+ARROW = r'[<*o#x}+^|]*[-.]+(?:\[[^\]]*\])?(?:up|down|left|right|le|ri|do|u|d|l|r)?[-.]*[>*o#x{+^|]*'
 
 
 class UsageError(Exception):
@@ -98,23 +108,28 @@ class Diagram:
                 re.finditer(r'^\s*(\w+)\s+-+>\s+(\w+)\s*:\s*(.+)$', self.text, re.M)]
 
     def classes(self):
-        """類別圖：name → {stereos, sections: {段落: [方法]}}。"""
+        """類別圖：name → {stereos, sections: {段落: [方法]}, resp: 職責（沒寫是空字串）}。"""
         out = {}
         cur, section = None, "（無分段）"
         for line in self.text.splitlines():
             s = line.strip()
-            m = re.match(r'(?:abstract\s+)?(class|interface|enum)\s+(\w+)((?:\s+<<[^>]+>>)*)[^{]*(\{)?\s*$', s)
+            m = CLASS_DECL.match(s)
             if m:
                 cur = m.group(2)
-                out.setdefault(cur, {"stereos": re.findall(r'<<([^>]+)>>', m.group(3) or ""), "sections": {}})
+                c = out.setdefault(cur, {"stereos": [], "sections": {}, "resp": ""})
+                c["stereos"] += [x.strip() for x in re.findall(r'<<([^>]+)>>', m.group(3) or "")]
                 section = "（無分段）"
-                if not m.group(4):
+                if not m.group(5):
                     cur = None
                 continue
             if cur and s == "}":
                 cur = None
                 continue
             if cur:
+                rm = re.match(r'職責[：:]\s*(\S.*)$', s)
+                if rm:
+                    out[cur]["resp"] = out[cur]["resp"] or rm.group(1).strip()
+                    continue
                 sm = re.match(r'\.\.\s*(.+?)\s*\.\.$', s)
                 if sm:
                     section = sm.group(1)
@@ -131,6 +146,51 @@ class Diagram:
             for m in re.finditer(r'^\s*' + pat, self.text, re.M):
                 pairs.append((m.group(1), m.group(2)) if child_first else (m.group(2), m.group(1)))
         return pairs
+
+    def class_outline(self):
+        """第 21 項要看的東西：類別本體、註記、圖例以外的行，以及其中的 package、連線、extends。"""
+        lines, skip, body, notes = [], None, False, set()
+        for line in self.text.splitlines():
+            s = line.strip()
+            if body:
+                body = s != "}"
+                continue
+            if skip:
+                if re.match(skip, s):
+                    skip = None
+                continue
+            nm = re.match(r'note\s+(?:"[^"]*"\s+)?as\s+(\w+)', s)
+            if nm:
+                notes.add(nm.group(1))
+            if re.match(r'note\b', s) and ":" not in s and not re.match(r'note\s+"', s):  # 多行的註記
+                skip = r'end\s*note$'
+                continue
+            if re.match(r'legend\b', s):
+                skip = r'end\s*legend$'
+                continue
+            m = CLASS_DECL.match(s)
+            if m and m.group(5):
+                body = True
+            lines.append(s)
+        text = "\n".join(lines)
+        packages = [(m.group(1) if m.group(1) is not None else m.group(2), m.group(3))
+                    for m in re.finditer(r'^package\s+(?:"([^"]*)"|([^\s"{<]+))(?:\s+as\s+(\w+))?', text, re.M)]
+        declared = set(self.classes())
+        declared |= {alias or label for label, alias in packages}
+        declared |= notes
+        declared |= set(re.findall(r'^(?:abstract\s+)?(?:class|interface|enum)\s+"[^"]*"\s+as\s+(\w+)', text, re.M))
+        ends = set()
+        for m in re.finditer(r'^([\w.]+)\s+(?:"[^"]*"\s+)?' + ARROW + r'\s+(?:"[^"]*"\s+)?([\w.]+)', text, re.M):
+            ends |= {m.group(1), m.group(2)}
+        for m in CLASS_DECL.finditer(text):
+            for par in re.findall(r'\b(?:extends|implements)\s+([\w.]+(?:\s*,\s*[\w.]+)*)', m.group(4) or ""):
+                ends |= {x.strip() for x in par.split(",")}
+        return {
+            "quoted": re.findall(r'^(?:abstract\s+)?(?:class|interface|enum)\s+"([^"]*)"', text, re.M),
+            "packages": packages,
+            "undeclared": sorted(ends - declared),
+            "non_class": sorted(set(re.findall(r'^(' + "|".join(NON_CLASS) + r')\s+["\w]', text, re.M))),
+        }
 
     def er_tables(self):
         return set(re.findall(r'^\s*entity\s+"(\w+)"', self.text, re.M)) if self.type == "er" else set()
@@ -713,6 +773,82 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
         if over:
             probs.append(f"{d.name}：" + "、".join(over) + "（只能拆，不能刪）")
     add(20, "概觀圖的元素數量在上限內", "設計", "阻擋", probs, f"{len(overview)} 張概觀圖")
+
+    # 21 類別圖用程式裡的名稱，每個元素寫出職責（references/diagrams.md 第 4 節）
+    probs, n, resp_of = [], 0, {}
+    class_diagrams = [d for d in diagrams if d.type == "class"]
+    if not any(d.overview for d in class_diagrams):
+        probs.append("沒有概觀類別圖：類別圖一律要畫；程式以模組、函式為主時，照 diagrams.md 4.3 翻譯成類別圖")
+    for d in class_diagrams:
+        outline = d.class_outline()
+        for q in outline["quoted"]:
+            probs.append(f"{d.name}：`{q}` 用引號寫類別名稱；直接寫程式裡的名稱，不加引號和別名")
+        for kind in outline["non_class"]:
+            probs.append(f"{d.name}：用了 `{kind}`；類別圖只用 class、interface、enum、package")
+        for name in outline["undeclared"]:
+            probs.append(f"{d.name}：`{name}` 只出現在連線或 extends，沒有宣告，圖上會是沒有職責的空方塊")
+        for name, c in d.classes().items():
+            n += 1
+            if CJK.search(name):
+                probs.append(f"{d.name}：`{name}` 不是程式裡的名稱；名稱用程式裡的名稱，說明寫在「職責：」那一行")
+            if not c["resp"]:
+                probs.append(f"{d.name}：`{name}` 沒有寫職責（大括號裡第一行寫「職責：…」）")
+            else:
+                resp_of.setdefault(name, {}).setdefault(c["resp"], []).append(d.label)
+        for label, _ in outline["packages"]:
+            n += 1
+            parts = label.split("\\n")
+            shown = " ".join(parts)
+            if CJK.search(parts[0]):
+                probs.append(f"{d.name}：package「{shown}」第一行不是程式裡的名稱（目錄、namespace，或組裡各模組的名稱）")
+            if len(parts) < 2:
+                probs.append(f"{d.name}：package「{shown}」沒有寫職責（第二行起寫職責；別張圖的模組寫「見 O-xx」）")
+    for name, texts in sorted(resp_of.items()):
+        if len(texts) > 1:
+            probs.append(f"`{name}` 在各圖的職責寫法不一樣：" + "；".join(f"{'、'.join(v)}「{t}」" for t, v in texts.items()))
+    add(21, "類別圖用程式裡的名稱，每個元素寫出職責", "設計", "阻擋", probs,
+        f"{len(class_diagrams)} 張類別圖、{n} 個元素")
+
+    # 22 細節判斷表（references/design-points.md 1.4）
+    probs, covered = [], set()
+    judge = [t for t in md_tables(md_body) if len(t[0]) >= 3 and t[0][:2] == ["項目", "結論"]]
+    if not judge:
+        probs.append("找不到細節判斷表（表頭「項目｜結論｜依據」，放在第 5 節開頭）")
+    ov_raw = "\n".join(d.text for d in overview)
+    for row in (judge[0][1] if judge else []):
+        row = row + [""] * (3 - len(row))
+        items = [x.strip().strip("`") for x in row[0].split("、") if x.strip()]
+        covered |= set(items)
+        where = "、".join(items)
+        parts = [p.strip() for p in re.split(r"[；;]", row[1]) if p.strip()]
+        if not parts:
+            probs.append(f"「{where}」沒有結論")
+        for part in parts:
+            dm = re.fullmatch(r"D(\d+)", part)
+            nm = re.fullmatch(r"標名稱[：:]\s*(.+)", part)
+            if dm:
+                if not re.search(rf"^###\s+D{dm.group(1)}(?!\d)", md_body, re.M):
+                    probs.append(f"「{where}」的結論 {part}，文件裡沒有這個設計重點")
+                elif not re.search(r"照慣例會錯|概觀推不出", row[2]):
+                    probs.append(f"「{where}」的依據沒寫「照慣例會錯：…」或「概觀推不出：…」")
+            elif part == "概觀推得出":
+                if not re.search(r"O-\d+", row[2]):
+                    probs.append(f"「{where}」判成概觀推得出，依據要寫看哪張概觀圖（O-xx）")
+            elif nm:
+                name = nm.group(1).strip().strip("`")
+                if not re.search(r"<<\s*" + re.escape(name) + r"\s*(?:[：:]|>>)", ov_raw):
+                    probs.append(f"「{where}」標名稱 {name}，但概觀圖上沒有 `<<{name}：角色>>` 的標記")
+            else:
+                probs.append(f"「{where}」的結論「{part}」不是 Dn、概觀推得出、標名稱：<名稱> 其中一種")
+    need = []
+    for row in scope_rows:
+        if row[0] in ("處理元件", "feature"):
+            need += [x.strip() for x in row[1].split("、") if x.strip()]
+    for item in need:
+        if item not in covered:
+            probs.append(f"`{item}` 不在細節判斷表上")
+    add(22, "每個處理元件、每個功能編號，在細節判斷表上都有結論", "設計", "阻擋", probs,
+        f"{len(judge[0][1]) if judge else 0} 列、{len(need)} 個要判斷的項目")
 
     # 只有全部檢查都跑過，「沒用到的宣告」才有意義
     unused = sorted(declared - used_decl) if repo and ad else []

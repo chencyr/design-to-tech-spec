@@ -1,23 +1,31 @@
 @startuml d3-1-class
 ' 回答：新增一種管道要實作哪些方法、要在哪裡登記（情況 (6)）。
 ' D3 只牽涉通知 worker 一個執行單元，不畫破題圖。
+' Strategy 本身的運作從名稱推得出（標在 O-04），這張只畫推不出的部分：新增一種管道要登記哪幾處。
 !include _style.iuml
 skinparam classAttributeIconSize 0
 hide empty members
 title D3-1 類別圖｜新增一種通知管道：實作一個類別，再登記兩處
 
-interface NotificationChannel <<new>> #line:1565C0;line.bold {
+interface NotificationChannel <<new>> <<Strategy：Strategy>> #line:1565C0;line.bold {
+  職責：一種通知管道：判斷適不適用、送出
   +key(): string
   +supports(reader: Reader): bool
   +send(hold: Hold, reader: Reader, idempotencyKey)
 }
-class EmailChannel <<new>>
-class SmsChannel <<new>> <<假設>> #line:7B1FA2;line.dashed
+class EmailChannel <<new>> <<Strategy：ConcreteStrategy>> {
+  職責：用 Email 送預約通知
+}
+class SmsChannel <<new>> <<Strategy：ConcreteStrategy>> <<假設>> #line:7B1FA2;line.dashed {
+  職責：用簡訊送預約通知
+}
 class ChannelRegistry <<new>> {
+  職責：登記通知管道，依讀者設定挑出要用的管道
   +channelsFor(reader: Reader): array
   +get(key): NotificationChannel
 }
 class SmsGateway <<ext>> {
+  職責：發簡訊（本變更用來發預約通知）
   +send(phone, text, idempotencyKey)
 }
 
@@ -30,6 +38,7 @@ note left of SmsChannel
   <code>
   // 精簡版：省略 namespace 與 use
   class SmsChannel implements NotificationChannel {
+    職責：用簡訊送預約通知
     public function key(): string { return 'sms'; }
     public function supports(Reader $r): bool {
       return $r->phone !== null;

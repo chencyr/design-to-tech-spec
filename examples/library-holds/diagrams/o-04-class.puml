@@ -1,5 +1,5 @@
 @startuml o-04-class
-' 類別概觀：方法＝圖上的跨類別呼叫＋外部入口＋擴充方法；不列建構子、取得相依物件的方法、內部步驟。
+' 類別概觀：每個類別第一行寫職責；方法＝圖上的跨類別呼叫＋外部入口＋擴充方法；不列建構子、取得相依物件的方法、內部步驟。
 ' 14 個類別，在上限 15 個以內，兩個模組畫在同一張，不用拆。
 !include _style.iuml
 skinparam classAttributeIconSize 0
@@ -7,60 +7,77 @@ hide empty members
 top to bottom direction
 title O-04 類別圖｜預約與通知兩個模組的類別和方法
 
-package "Holds｜預約" <<new>> {
+package "Holds\n預約：建立、取消、依順位指派、逾期收回" <<new>> {
   class HoldController <<new>> {
+    職責：預約 API 的入口：建立、取消預約
     +place(bookId)
     +cancel(holdId)
   }
   class HoldService <<new>> {
+    職責：預約的建立、取消，以及取書時結清
     +place(readerId, bookId): Hold
     +cancel(holdId, readerId)
     +fulfill(copyId, readerId): Hold
   }
   class HoldAllocator <<new>> {
+    職責：書可借時，依順位指派下一位並寫通知
     +assignNext(copyId)
   }
   class HoldRepository <<new>> {
+    職責：預約的查詢、上鎖與條件式更新
     +countActive(readerId): int
     +lockFirstWaiting(bookId): Hold
     +closeIfReady(holdId, status): int
     +expiredIds(now): array
   }
   class ExpireHoldsJob <<new>> {
+    職責：逾期未取的預約改成逾期，再指派下一位
     +handle()
   }
   class Hold <<new>> {
+    職責：一筆預約的狀態與保留期限
+    --
     id / bookId / readerId
     status / copyId / expiresAt
   }
 }
 
-package "Notifications｜通知" <<new>> {
-  class SendHoldNotificationJob <<new>> {
+package "Notifications\n通知：依讀者設定的管道送出，失敗重試" <<new>> {
+  class SendHoldNotificationJob <<new>> <<Strategy：Context>> {
+    職責：送出一列通知，失敗時重試
     +handle(notificationId)
   }
   class ChannelRegistry <<new>> {
+    職責：登記通知管道，依讀者設定挑出要用的管道
     +channelsFor(reader: Reader): array
     +get(key): NotificationChannel
   }
-  interface NotificationChannel <<new>> {
+  interface NotificationChannel <<new>> <<Strategy：Strategy>> {
+    職責：一種通知管道：判斷適不適用、送出
     +key(): string
     +supports(reader: Reader): bool
     +send(hold: Hold, reader: Reader, idempotencyKey)
   }
-  class EmailChannel <<new>>
-  class SmsChannel <<new>> <<假設>> #line:7B1FA2;line.dashed
+  class EmailChannel <<new>> <<Strategy：ConcreteStrategy>> {
+    職責：用 Email 送預約通知
+  }
+  class SmsChannel <<new>> <<Strategy：ConcreteStrategy>> <<假設>> #line:7B1FA2;line.dashed {
+    職責：用簡訊送預約通知
+  }
 }
 
 class CirculationService <<changed>> {
+  職責：借書、還書的流程
   .. 本變更修改 ..
   +returnCopy(copyId)
   +checkout(copyId, readerId): Loan
 }
 class Mailer <<ext>> {
+  職責：寄 Email（本變更用來寄預約通知）
   +send(to, subject, body)
 }
 class SmsGateway <<ext>> {
+  職責：發簡訊（本變更用來發預約通知）
   +send(phone, text, idempotencyKey)
 }
 
@@ -82,7 +99,7 @@ NotificationChannel <|.. SmsChannel
 EmailChannel --> Mailer
 SmsChannel --> SmsGateway
 
-note bottom of SmsChannel #F3E5F5
+note left of SmsChannel #F3E5F5
   <<假設>> A-01：簡訊服務收到相同的
   冪等鍵時不會重發（見假設表）
 end note
@@ -90,6 +107,7 @@ end note
 legend right
   綠：本變更新增　黃：本變更修改　灰：外部（只列本變更呼叫的方法）
   紫色虛線：依據的前提是假設
+  «名稱：角色»：套用的 design pattern，和這個類別扮演的角色
   例外類別不畫，錯誤碼見 D2-2 的表格
 endlegend
 @enduml
