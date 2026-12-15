@@ -16,8 +16,9 @@ Notifier -> Notifications : 讀這一列
 alt status 已經是 sent
   Notifier -> Notifier : 略過　［D3-G4］
 else status 是 pending
+  Notifier -> Notifier : 組通知內容（書名、取書期限）
   Notifier -> Registry : get(channel)
-  Notifier -> Channel : send(hold, reader, idempotencyKey)
+  Notifier -> Channel : send(reader, text, idempotencyKey)
   Channel -> Gateway : send(phone, text, idempotencyKey)
   note right of Gateway #F3E5F5
     <<假設>> A-01：收到相同的冪等鍵

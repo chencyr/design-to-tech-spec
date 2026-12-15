@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Implement Tech Spec Doc 的自動檢查（22 項，見 references/checks.md）。
+"""Implement Tech Spec Doc 的自動檢查（25 項，見 references/checks.md）。
 
 用法：
   撰寫時（只看文件）：
@@ -10,8 +10,10 @@
 <文件目錄> 裡要有 index.md、diagrams/*.puml，以及 build.py 產生的 out/*.svg。
 
 選項：
-  --config <檔案>  檢查設定，預設讀 <文件目錄>/check.json（沒有這個檔也可以）
-  --write          把結果寫進 index.md 的 <!-- check-results:start --> 和 <!-- check-results:end --> 之間
+  --config <檔案>     檢查設定，預設讀 <文件目錄>/check.json（沒有這個檔也可以）
+  --write             把結果寫進 index.md 的 <!-- check-results:start --> 和 <!-- check-results:end --> 之間
+  --show-deps <檔案>  不跑檢查，只印出這個檔案（--rev 的版本）依賴了誰、各對到哪個模組；可以重複給，要搭配 --repo。
+                      用來確認語言轉接層抓得對不對
 
 結束碼：0＝全部通過（可宣告類有宣告也算）；1＝有不通過；2＝用法或環境錯誤。
 只讀 git 裡 commit 過的內容（git show、git grep），不會改動程式 repo。
@@ -38,8 +40,24 @@ LIMITS = {"robustness": {"節點": 15, "連線": 20}, "class": {"類別": 15, "�
           "sequence": {"參與者": 6, "訊息": 15}, "activity": {"動作": 15, "泳道": 4},
           "state": {"狀態": 8}, "er": {"表": 10}}
 
-IMPL_CHECKS = {10, 11, 12, 13, 14, 16, 18, 19}  # 需要語言轉接層
-REPO_CHECKS = IMPL_CHECKS | {15}                 # 需要程式 repo
+# 需要語言轉接層的項目，以及各自用到的函式。轉接層可以只實作一部分：缺函式的項目改成人工核對
+REQUIRES = {
+    10: ("class_grep_pattern", "has_method"),
+    11: ("class_grep_pattern",),
+    12: ("class_grep_pattern", "has_method", "method_body"),
+    13: ("class_grep_pattern",),
+    14: ("class_grep_pattern", "has_method"),
+    16: ("class_grep_pattern", "has_method"),
+    18: ("declared_type", "is_exception", "created_tables"),
+    19: ("class_grep_pattern", "public_methods", "static_call_pattern", "instance_call_pattern"),
+    25: ("is_source", "dependencies"),
+}
+IMPL_CHECKS = set(REQUIRES)
+REPO_CHECKS = IMPL_CHECKS | {15}  # 需要程式 repo
+
+# 第 23 項：架構需求的六個維度（references/architecture.md 第 2 節），以及落點可以寫的節名
+DIMENSIONS = ("持久化", "非同步與事件", "外部整合", "規模", "安全與資料敏感度", "多處寫入一致性")
+LANDING_SECTIONS = ("範圍清單", "非功能需求", "依賴的既有機制", "上線與遷移", "模組與依賴", "方案選擇")
 
 MARK_START, MARK_END = "<!-- check-results:start -->", "<!-- check-results:end -->"
 
@@ -67,10 +85,14 @@ class Diagram:
     def __init__(self, path):
         self.path = path
         self.name = path.stem
-        m = re.match(r'(o-\d+|d\d+-\d+)-([a-z]+)', self.name)
+        m = re.match(r'(o-\d+|d\d+-\d+|p-\d+)-([a-z]+)', self.name)
         if not m or m.group(2) not in TYPE_OF:
-            raise UsageError(f"圖的檔名不符規則：{path.name}（應為 o-01-robustness.puml、d2-1-frame.puml 這類）")
+            raise UsageError(f"圖的檔名不符規則：{path.name}（應為 o-01-robustness.puml、d2-1-frame.puml、p-01-robustness.puml 這類）")
         self.overview = self.name.startswith("o-")
+        # P 圖：方案比較時每個方案一張粗版穩健圖。不是概觀圖也不是細節圖，只適用第 1、8、17 項
+        self.proposal = self.name.startswith("p-")
+        if self.proposal and m.group(2) != "robustness":
+            raise UsageError(f"{path.name}：P 圖只能是粗版穩健圖（p-01-robustness.puml）")
         self.type = TYPE_OF[m.group(2)]
         raw = path.read_text(encoding="utf-8")
         self.declared = {m.group(1).strip() for m in re.finditer(r"^\s*'\s*刻意省略:\s*([^｜\n]+)｜", raw, re.M)}
@@ -107,12 +129,29 @@ class Diagram:
         return [(m.group(1), m.group(2), m.group(3)) for m in
                 re.finditer(r'^\s*(\w+)\s+-+>\s+(\w+)\s*:\s*(.+)$', self.text, re.M)]
 
+    def code_lines(self):
+        """多行註記、圖例以外的行（去掉頭尾空白）：註記裡的程式片段不能被當成類別宣告。"""
+        out, skip = [], None
+        for line in self.text.splitlines():
+            s = line.strip()
+            if skip:
+                if re.match(skip, s):
+                    skip = None
+                continue
+            if re.match(r'note\b', s) and ":" not in s and not re.match(r'note\s+"', s):
+                skip = r'end\s*note$'
+                continue
+            if re.match(r'legend\b', s):
+                skip = r'end\s*legend$'
+                continue
+            out.append(s)
+        return out
+
     def classes(self):
         """類別圖：name → {stereos, sections: {段落: [方法]}, resp: 職責（沒寫是空字串）}。"""
         out = {}
         cur, section = None, "（無分段）"
-        for line in self.text.splitlines():
-            s = line.strip()
+        for s in self.code_lines():
             m = CLASS_DECL.match(s)
             if m:
                 cur = m.group(2)
@@ -192,8 +231,83 @@ class Diagram:
             "non_class": sorted(set(re.findall(r'^(' + "|".join(NON_CLASS) + r')\s+["\w]', text, re.M))),
         }
 
+    def class_modules(self):
+        """類別圖的模組歸屬（第 24 項）。回傳：
+        owner：類別 → 所在最內層 package 標籤的第一行（模組名稱）；不在 package 裡、在 <<ext>> package 裡，
+               或 package 第一行列了好幾個模組、而類別名稱不是其中之一的，是 None。
+        aliases：package 的別名與標籤 → 第一行，給 package 之間的連線用。
+        packages：[(第一行, 是否 <<ext>>)]。"""
+        owner, aliases, packages, stack, body = {}, {}, [], [], False
+        for s in self.code_lines():
+            if body:
+                body = s != "}"
+                continue
+            pm = re.match(r'package\s+(?:"([^"]*)"|([^\s"{<]+))(?:\s+as\s+(\w+))?([^{]*)(\{)?\s*$', s)
+            if pm:
+                label = pm.group(1) if pm.group(1) is not None else pm.group(2)
+                first = label.split("\\n")[0].replace("\\\\", "\\").strip()
+                ext = "<<ext>>" in (pm.group(4) or "")
+                packages.append((first, ext))
+                aliases[label] = first
+                if pm.group(3):
+                    aliases[pm.group(3)] = first
+                if pm.group(5):
+                    stack.append(None if ext else first)
+                continue
+            m = CLASS_DECL.match(s)
+            if m:
+                pkg = next((x for x in reversed(stack) if x != "{"), None)
+                names = [x.strip() for x in pkg.split("、")] if pkg else []
+                owner[m.group(2)] = (pkg if len(names) == 1 else m.group(2) if m.group(2) in names else None)
+                body = bool(m.group(5))
+                continue
+            if s == "}":
+                if stack:
+                    stack.pop()
+            elif s.endswith("{"):  # together { … } 這類區塊
+                stack.append("{")
+        return owner, aliases, packages
+
+    def class_deps(self):
+        """類別圖上的依賴：[(來源, 目標, 依據)]。
+        連線看箭頭：A --> B、A ..> B、A <-- B、組合 A *-- B 都算；兩端都沒有箭頭的 A -- B 不算。
+        繼承：<|--、<|..、宣告裡的 extends、implements，子依賴父。
+        型別：類別本體裡 `名稱: 型別`、`): 型別` 的型別（呼叫端只留下宣告過的類別）。"""
+        deps, cur = [], None
+        for s in self.code_lines():
+            if cur:
+                if s == "}":
+                    cur = None
+                elif not re.match(r'職責[：:]', s):
+                    for typ in re.findall(r'(?<![：])\:\s*([^,()]+)', s):
+                        deps += [(cur, t, "型別") for t in re.findall(r'[A-Za-z_][\w.]*', typ)]
+                continue
+            m = CLASS_DECL.match(s)
+            if m:
+                for par in re.findall(r'\b(?:extends|implements)\s+([\w.]+(?:\s*,\s*[\w.]+)*)', m.group(4) or ""):
+                    deps += [(m.group(2), x.strip(), "繼承") for x in par.split(",")]
+                cur = m.group(2) if m.group(5) else None
+                continue
+            lm = re.match(r'([\w.]+)\s+(?:"[^"]*"\s+)?(' + ARROW + r')\s+(?:"[^"]*"\s+)?([\w.]+)', s)
+            if not lm or "hidden" in lm.group(2):
+                continue
+            a, arrow, b = lm.group(1), lm.group(2), lm.group(3)
+            left = re.match(r'[<*o#x}+^|]*', arrow).group()
+            right = re.search(r'[>*o#x{+^|]*$', arrow).group()
+            if right.endswith(">") or right in ("*", "o"):
+                deps.append((a, b, "繼承" if right == "|>" else "連線"))
+            if left.startswith("<") or left in ("*", "o"):
+                deps.append((b, a, "繼承" if left == "<|" else "連線"))
+        return deps
+
     def er_tables(self):
         return set(re.findall(r'^\s*entity\s+"(\w+)"', self.text, re.M)) if self.type == "er" else set()
+
+    def er_changed(self):
+        """ER 圖上標 <<new>> 或 <<changed>> 的表（第 23 項）。"""
+        if self.type != "er":
+            return set()
+        return set(re.findall(r'^\s*entity\s+"(\w+)"[^\n{]*<<(?:new|changed)>>', self.text, re.M))
 
     def blocks(self):
         code = re.findall(r'<code>(.*?)</code>', self.text, re.S)
@@ -251,6 +365,98 @@ def tables_with(md, first_header):
     return [t for t in md_tables(md) if t[0][0] == first_header]
 
 
+def read_md(doc):
+    """index.md 本文：拿掉 check.py 寫入的結果區段，避免讀到上一次的結果。"""
+    md = (doc / "index.md").read_text(encoding="utf-8")
+    return md.split(MARK_START)[0] + (md.split(MARK_END, 1)[1] if MARK_END in md else "")
+
+
+def norm(text):
+    """第 24、25 項比對程式位置用：連續的反斜線、/、.、: 換成 /，去掉頭尾的 /。大小寫不動。"""
+    return re.sub(r"[\\/.:]+", "/", text).strip("/")
+
+
+def module_table(md):
+    """模組與依賴表（references/architecture.md 第 4 節）。
+    回傳 (模組, 問題)。模組：名稱 → {locs: 程式位置, norm: 正規化後的程式位置, allowed: 可以依賴}；找不到表時是 None。"""
+    found = [t for t in md_tables(md) if len(t[0]) >= 3 and t[0][0] == "模組" and t[0][1] == "程式位置"
+             and t[0][-1] == "可以依賴"]
+    if not found:
+        return None, ["找不到模組與依賴表（表頭「模組｜程式位置｜職責｜可以依賴」，放在第 2 節最後）"]
+    header, rows = found[0]
+    mods, probs = {}, []
+    for row in rows:
+        row = row + [""] * (len(header) - len(row))
+        name, cell = row[0].strip().strip("`"), row[-1].strip()
+        if not name:
+            probs.append("模組與依賴表有一列沒有模組名稱")
+            continue
+        if name in mods:
+            probs.append(f"模組 `{name}` 寫了兩列")
+        locs = re.findall(r"`([^`]+)`", row[1])
+        if not locs:
+            probs.append(f"`{name}` 沒有程式位置（反引號包住，用「、」分隔）")
+        if not cell:
+            probs.append(f"`{name}` 的「可以依賴」是空的；不依賴其他模組寫「無」")
+        allowed = set() if cell in ("", "無") else {x.strip().strip("`") for x in cell.split("、") if x.strip()}
+        mods[name] = {"locs": locs, "norm": [norm(x) for x in locs], "allowed": allowed - {name}}
+    if not mods:
+        probs.append("模組與依賴表沒有任何一列")
+    for name, m in mods.items():
+        for a in sorted(m["allowed"] - set(mods)):
+            probs.append(f"`{name}` 可以依賴的 `{a}` 不在模組表上")
+    return mods, probs
+
+
+def module_of(text, mods):
+    """路徑或完整名稱屬於哪個模組：對所有程式位置做前綴比對，前綴之後要是 / 或結尾；對到好幾個取最長的。"""
+    target, best = norm(text), (0, None)
+    for name, m in mods.items():
+        for loc in m["norm"]:
+            if loc and (target == loc or target.startswith(loc + "/")) and len(loc) > best[0]:
+                best = (len(loc), name)
+    return best[1]
+
+
+def cycles(nodes, edges):
+    """有向圖裡大小超過 1 的強連通元件：[[節點…]]。"""
+    reach = {}
+    for n in nodes:
+        seen, stack = set(), [n]
+        while stack:
+            for y in edges.get(stack.pop(), ()):
+                if y not in seen:
+                    seen.add(y)
+                    stack.append(y)
+        reach[n] = seen
+    comps, done = [], set()
+    for n in sorted(nodes):
+        if n in done:
+            continue
+        comp = sorted({n} | {m for m in reach[n] if n in reach.get(m, set())})
+        done |= set(comp)
+        if len(comp) > 1:
+            comps.append(comp)
+    return comps
+
+
+def num_ranges(nums):
+    """[10, 11, 12, 13, 14, 16] → 「10 到 14、16」。"""
+    out, nums = [], sorted(nums)
+    i = 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        out.append(f"{nums[i]} 到 {nums[j]}" if j - i >= 2 else "、".join(str(x) for x in nums[i:j + 1]))
+        i = j + 1
+    return "、".join(out)
+
+
+def missing_funcs(ad, no):
+    return [f for f in REQUIRES[no] if not callable(getattr(ad, f, None))] if ad else list(REQUIRES[no])
+
+
 # ---------- 程式 repo（只讀 git） ----------
 
 class Repo:
@@ -305,19 +511,70 @@ class Repo:
         return [l.split(":", 1)[1] for l in out.splitlines() if l]
 
 
-def load_adapter(lang):
-    sys.dont_write_bytecode = True  # 不在 skill 目錄留下 __pycache__
-    path = SCRIPTS / "adapters" / f"{lang}.py"
-    if not path.exists():
-        return None
-    spec = importlib.util.spec_from_file_location(f"adapter_{lang}", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+BUILTIN_ADAPTERS = SCRIPTS / "adapters"
 
 
-def available_adapters():
-    return sorted(p.stem for p in (SCRIPTS / "adapters").glob("*.py") if not p.stem.startswith("_"))
+def adapter_dirs(cfg, doc):
+    """找語言轉接層的目錄：先 check.json 的 adapters_dir（專案自己的），再 skill 內建的。"""
+    dirs = []
+    if cfg.get("adapters_dir"):
+        p = Path(cfg["adapters_dir"]).expanduser()
+        p = p if p.is_absolute() else doc / p
+        if not p.is_dir():
+            raise UsageError(f"check.json 的 adapters_dir 不是目錄：{p}")
+        dirs.append(p.resolve())
+    dirs.append(BUILTIN_ADAPTERS)
+    return dirs
+
+
+def load_adapter(lang, dirs):
+    sys.dont_write_bytecode = True  # 不在 skill 或專案目錄留下 __pycache__
+    for d in dirs:
+        path = d / f"{lang}.py"
+        if not path.exists():
+            continue
+        spec = importlib.util.spec_from_file_location(f"adapter_{lang}_{len(str(d))}", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        missing = [x for x in ("NAME", "detect") if not hasattr(mod, x)]
+        if missing:
+            raise UsageError(f"轉接層 {path} 缺少 {'、'.join(missing)}（這兩個是必要的）")
+        mod.PATH = path
+        return mod
+    return None
+
+
+def available_adapters(dirs):
+    out = []
+    for d in dirs:
+        out += [p.stem for p in sorted(d.glob("*.py")) if not p.stem.startswith("_") and p.stem not in out]
+    return out
+
+
+def show_deps(repo, rev, paths, mods):
+    """--show-deps：每個檔案依賴了誰、各對到哪個模組、有沒有違規。只讀，不跑檢查。"""
+    lines = []
+    for path in paths:
+        path = path.strip("/")
+        if not repo.exists(rev, path):
+            raise UsageError(f"{rev} 裡沒有 {path}")
+        own = module_of(path, mods)
+        lines.append(f"{path}（{rev}）：" + (f"屬於 {own}" if own else "不屬於模組表上的任何模組，第 25 項會略過這個檔案"))
+        deps = repo.ad.dependencies(repo.show(rev, path), path)
+        if not deps:
+            lines.append("  （轉接層沒有找到任何依賴）")
+        for dep in deps:
+            mod = module_of(dep, mods)
+            if not mod:
+                verdict = "不在模組表（第 25 項略過）"
+            elif not own or mod == own:
+                verdict = mod + ("（同一個模組）" if mod == own else "")
+            elif mod in mods[own]["allowed"]:
+                verdict = f"{mod}：允許"
+            else:
+                verdict = f"{mod}：違規，模組表沒有允許 {own} 依賴 {mod}"
+            lines.append(f"  {dep} → {verdict}")
+    return "\n".join(lines) + "\n"
 
 
 def resolve_base(repo, rev, target, base):
@@ -355,8 +612,7 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
     diagrams = [Diagram(p) for p in sorted((doc / "diagrams").glob("*.puml"))]
     if not diagrams:
         raise UsageError(f"{doc / 'diagrams'} 裡沒有 .puml")
-    md = (doc / "index.md").read_text(encoding="utf-8")
-    md_body = md.split(MARK_START)[0] + (md.split(MARK_END, 1)[1] if MARK_END in md else "")
+    md_body = read_md(doc)
     out_dir = doc / "out"
 
     declared = set()
@@ -411,8 +667,12 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
     def skipped(no):
         if no in REPO_CHECKS and not repo:
             return "未執行：實作後才跑，要加 `--repo`"
-        if no in IMPL_CHECKS and not ad:
-            return f"人工核對：{lang_note}"
+        if no in IMPL_CHECKS:
+            if not ad:
+                return f"人工核對：{lang_note}"
+            missing = missing_funcs(ad, no)
+            if missing:
+                return "人工核對：轉接層沒有 " + "、".join(f"`{f}`" for f in missing)
         return None
 
     # 1 穩健圖連線規則
@@ -469,7 +729,7 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
     er = set().union(*[d.er_tables() for d in diagrams])
     probs, n = [], 0
     for d in diagrams:
-        if d.type != "robustness":
+        if d.type != "robustness" or d.proposal:  # 落選方案的資料表不必出現在 ER 圖
             continue
         for e in d.elements().values():
             if e["kind"] != "entity":
@@ -496,7 +756,7 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
     # 6 細節圖元素 → 概觀圖
     probs, n = [], 0
     for d in diagrams:
-        if d.overview:
+        if d.overview or d.proposal:
             continue
         names = [e["lines"][0] for e in d.elements().values()]
         if d.type == "class":
@@ -506,11 +766,14 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
             if nm not in ov_text:
                 probs.append(f"{d.name}：「{nm}」")
     add(6, "細節圖的元素，在概觀圖上找得到", "設計", "阻擋", probs, f"{n} 個元素",
-        None if n else ("細節圖沒有可比對的元素" if any(not d.overview for d in diagrams) else "還沒有細節圖"))
+        None if n else ("細節圖沒有可比對的元素" if any(not d.overview and not d.proposal for d in diagrams)
+                       else "還沒有細節圖"))
 
     # 7 同一個 alias 在各圖標籤第一行一致
     seen, probs = {}, []
     for d in diagrams:
+        if d.proposal:  # 同一個別名在落選方案裡可以是別的名字
+            continue
         for alias, e in d.elements().items():
             first = e["lines"][0]
             if alias in seen and seen[alias][0] != first:
@@ -606,7 +869,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
     if skipped(13):
         add(13, "刪除標記對得上基準版", "實作後", "阻擋", None, skipped(13))
     else:
-        removed = [(d.name, m.group(1)) for d in diagrams for m in re.finditer(r'(\w+)[^\n]*<<removed>>', d.text)]
+        removed = [(d.name, m.group(1)) for d in diagrams if not d.proposal
+                   for m in re.finditer(r'(\w+)[^\n]*<<removed>>', d.text)]
         probs = [f"{dn}：`{name}`" for dn, name in removed
                  if not repo.class_file(base, name) or repo.class_file(rev, name)]
         add(13, "刪除標記對得上基準版", "實作後", "阻擋", probs, f"{len(removed)} 個刪除標記",
@@ -635,6 +899,8 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
         code_re = cfg.get("error_code_pattern")
         probs, n = [], 0
         for d in diagrams:
+            if d.proposal:
+                continue
             for block in d.blocks():
                 idents = set(re.findall(A_L + r'([A-Za-z_][A-Za-z0-9_]*)\(', block))
                 idents |= set(re.findall(r'"([a-z]+(?:_[a-z0-9]+)+)"\s*:', block))
@@ -850,6 +1116,146 @@ def run_checks(doc, repo, rev, base, cfg, lang_note):
     add(22, "每個處理元件、每個功能編號，在細節判斷表上都有結論", "設計", "阻擋", probs,
         f"{len(judge[0][1]) if judge else 0} 列、{len(need)} 個要判斷的項目")
 
+    # 23 架構需求（references/architecture.md 第 2 節）：只寫觸發了的維度；一維都沒觸發時寫一行「無架構影響」
+    probs, seen_dims = [], []
+    arch = tables_with(md_body, "維度")
+    none_line = re.search(r"^\s*(?:[-*]\s*)?無架構影響[：:]", md_body, re.M)
+    ids = {row[0] for t in tables_with(md_body, "編號") for row in t[1]}
+    if arch and none_line:
+        probs.append("1.3 同時有架構需求表和「無架構影響」那一行，只留一種")
+    elif not arch and not none_line:
+        probs.append("找不到架構需求（1.3：第一欄表頭是「維度」的表；一維都沒觸發時寫一行「無架構影響：…」）")
+    if arch and not arch[0][1]:
+        probs.append("架構需求表沒有任何一列；一維都沒觸發時，不放表格，改寫一行「無架構影響：…」")
+    for row in (arch[0][1] if arch else []):
+        row = row + [""] * (4 - len(row))
+        dim = row[0].strip()
+        if dim not in DIMENSIONS:
+            probs.append(f"「{dim}」不是六個維度之一；第一欄照原字寫：{'、'.join(DIMENSIONS)}")
+            continue
+        if dim in seen_dims:
+            probs.append(f"「{dim}」寫了兩列")
+        seen_dims.append(dim)
+        for col, val in zip(("推論", "證據", "落點"), row[1:4]):
+            if not val.strip():
+                probs.append(f"「{dim}」的{col}是空的")
+        land = row[3]
+        d_refs = re.findall(A_L + r"D(\d+)(?![\d-])", land)
+        q_refs = re.findall(A_L + r"(Q-?\d+)", land)
+        a_refs = re.findall(A_L + r"(A-?\d+)", land)
+        if land.strip() and not (d_refs or q_refs or a_refs or any(x in land for x in LANDING_SECTIONS)):
+            probs.append(f"「{dim}」的落點認不出來：寫 Dn、Q-nn、A-nn，或節名（{'、'.join(LANDING_SECTIONS)}）")
+        for dn in d_refs:
+            if not re.search(rf"^###\s+D{dn}(?!\d)", md_body, re.M):
+                probs.append(f"「{dim}」的落點 D{dn}，文件裡沒有這個設計重點")
+        for ref in q_refs + a_refs:
+            if ref not in ids:
+                probs.append(f"「{dim}」的落點 {ref}，不在未決表或假設表")
+        if row[2].strip().startswith("無") and not a_refs:
+            probs.append(f"「{dim}」的證據寫「無」，落點要掛一個 A-nn（推測要查證）")
+    er_changed = sorted(set().union(*[d.er_changed() for d in overview]))
+    if er_changed and "持久化" not in seen_dims:
+        probs.append(f"ER 概觀圖有新增或修改的表（{'、'.join(er_changed)}），架構需求卻沒有持久化這一列")
+    add(23, "架構需求：觸發了的維度都有推論、證據與落點", "設計", "阻擋", probs,
+        f"{len(seen_dims)} 個維度" if arch else ("無架構影響" if none_line else ""))
+
+    # 24 模組與依賴表、類別圖的跨模組依賴、循環（references/architecture.md 第 4 節）
+    mods, probs = module_table(md_body)
+    note24 = ""
+    if mods is not None:
+        owner, conflict = {}, set()
+        for d in diagrams:
+            if d.type != "class":
+                continue
+            own, aliases, packages = d.class_modules()
+            for first, ext in packages:
+                for name in [x.strip() for x in first.split("、")]:
+                    if not ext and name not in mods:
+                        probs.append(f"{d.label}：package「{name}」不在模組與依賴表上")
+            for cls, mod in own.items():
+                if mod is None:
+                    continue
+                if owner.get(cls, mod) != mod and cls not in conflict:
+                    conflict.add(cls)
+                    probs.append(f"`{cls}` 在不同的圖屬於不同的模組：{owner[cls]}、{mod}")
+                owner.setdefault(cls, mod)
+            d.module_aliases = aliases
+        n_cross, reported = 0, set()
+        for d in diagrams:
+            if d.type != "class":
+                continue
+            for src, dst, why in d.class_deps():
+                ms = owner.get(src, d.module_aliases.get(src))
+                mt = owner.get(dst, d.module_aliases.get(dst))
+                if why == "型別" and dst not in cls_info:  # 型別只算圖上宣告過的類別
+                    continue
+                if not ms or not mt or ms == mt or ms not in mods or mt not in mods:
+                    continue
+                n_cross += 1
+                if mt not in mods[ms]["allowed"] and (d.label, src, dst) not in reported:
+                    reported.add((d.label, src, dst))
+                    probs.append(f"{d.label}：`{src}`（{ms}）→ `{dst}`（{mt}），模組表沒有允許 {ms} 依賴 {mt}（{why}）")
+        edges = {name: set(m["allowed"]) for name, m in mods.items()}
+        accepted = []
+        for item in sorted(declared):
+            a, sep, b = item.partition("->")
+            a, b = a.strip(), b.strip()
+            if not sep or a not in mods:
+                continue  # 不是模組層級的宣告（第 25 項的宣告寫檔案路徑）
+            if b not in edges[a]:
+                probs.append(f"宣告 `{item}`，但模組表沒有允許 {a} 依賴 {b}")
+                continue
+            edges[a].discard(b)
+            accepted.append((a, b, item))
+        for comp in cycles(mods, edges):
+            probs.append(f"{'、'.join(comp)} 互相依賴，形成循環：先試著拆（architecture.md 4.2）；拆不掉才對其中一條寫刻意省略宣告")
+        full = cycles(mods, {name: set(m["allowed"]) for name, m in mods.items()})
+        kept = []
+        for a, b, item in accepted:
+            if any(a in comp and b in comp for comp in full):
+                is_declared(item)
+                kept.append(f"{a}->{b}")
+        note24 = f"{len(mods)} 個模組、類別圖上 {n_cross} 條跨模組依賴"
+        if kept:
+            note24 += "；接受的循環（有宣告）：" + "、".join(kept)
+    add(24, "模組與依賴表完整，類別圖的跨模組依賴都在允許範圍內，沒有循環", "設計", "阻擋", probs, note24)
+
+    # 25 程式碼裡跨模組的依賴（語言轉接層讀 import）
+    t25 = "程式碼裡跨模組的依賴都在允許範圍內"
+    if skipped(25):
+        add(25, t25, "實作後", "可宣告", None, skipped(25))
+    elif mods is None:
+        add(25, t25, "實作後", "可宣告", ["找不到模組與依賴表，沒有東西可以比對"])
+    else:
+        diff = repo.run("diff", "--name-status", "--no-renames", base, rev, "--", *cfg["source_paths"])
+        probs, old, n, files = [], [], 0, 0
+        for line in diff.splitlines():
+            status, path = line.split("\t", 1)
+            if status not in ("A", "M") or not ad.is_source(path):
+                continue
+            src_mod = module_of(path, mods)
+            if not src_mod:
+                continue
+            files += 1
+            # 基準版就違規的（同一個檔案、同一個依賴）是既有違規，不擋：舊程式一定有，全擋這項就沒辦法用
+            before = set(ad.dependencies(repo.show(base, path), path)) if status == "M" else set()
+            for dep in ad.dependencies(repo.show(rev, path), path):
+                dst = module_of(dep, mods)
+                if not dst or dst == src_mod:
+                    continue
+                n += 1
+                if dst in mods[src_mod]["allowed"]:
+                    continue
+                where = f"`{path}`（{src_mod}）→ `{dep}`（{dst}）"
+                if dep in before:
+                    old.append(where)
+                elif not is_declared(f"{path}->{dep}"):
+                    probs.append(f"{where}：模組表沒有允許 {src_mod} 依賴 {dst}")
+        note = f"{files} 個檔案、{n} 條跨模組依賴"
+        if old:
+            note += f"；基準版就有的違規 {len(old)} 條，不擋，例如 " + "、".join(old[:3])
+        add(25, t25, "實作後", "可宣告", probs, note, None if n else "本變更沒有跨模組的依賴")
+
     # 只有全部檢查都跑過，「沒用到的宣告」才有意義
     unused = sorted(declared - used_decl) if repo and ad else []
     return results, summary, used_decl, declared, unused
@@ -899,6 +1305,8 @@ def main():
     ap.add_argument("--base", help="直接指定基準版（例如已經合併的變更）")
     ap.add_argument("--config", help="檢查設定，預設 <文件目錄>/check.json")
     ap.add_argument("--write", action="store_true", help="把結果寫進 index.md 的標記之間")
+    ap.add_argument("--show-deps", action="append", metavar="檔案",
+                    help="不跑檢查，只印出這個檔案依賴了誰、各對到哪個模組（可以重複，要搭配 --repo）")
     args = ap.parse_args()
 
     try:
@@ -910,29 +1318,50 @@ def main():
 
         repo, rev, base, lang_note = None, args.rev, None, ""
         today = datetime.date.today().isoformat()
+        if args.show_deps and not args.repo:
+            raise UsageError("--show-deps 要搭配 --repo")
         if args.repo:
             probe = Repo(args.repo, None, cfg)
             if not probe.rev_ok(rev):
                 raise UsageError(f"{args.repo} 裡找不到版本 {rev}")
+            dirs = adapter_dirs(cfg, doc)
             lang = cfg.get("lang", "auto")
             if lang == "auto":
-                lang = next((a for a in available_adapters()
-                             if load_adapter(a).detect(lambda p: probe.exists(rev, p))), "none")
-            ad = load_adapter(lang) if lang != "none" else None
+                lang = next((a for a in available_adapters(dirs)
+                             if load_adapter(a, dirs).detect(lambda p: probe.exists(rev, p))), "none")
+            ad = load_adapter(lang, dirs) if lang != "none" else None
             if lang != "none" and not ad:
-                raise UsageError(f"沒有 {lang} 的語言轉接層；現有：{'、'.join(available_adapters())}；或在 check.json 設 \"lang\": \"none\"")
+                raise UsageError(f"沒有 {lang} 的語言轉接層；現有：{'、'.join(available_adapters(dirs))}；"
+                                 f"或在 check.json 設 \"lang\": \"none\"")
             defaults = getattr(ad, "DEFAULTS", {}) if ad else {}
             for key in ("source_paths", "test_paths", "migration_paths"):
                 cfg.setdefault(key, defaults.get(key, ["."] if key == "source_paths" else []))
             cfg.setdefault("change_paths", cfg["source_paths"] + cfg["migration_paths"])
             repo = Repo(args.repo, ad, cfg)
+            if args.show_deps:
+                if not callable(getattr(ad, "dependencies", None)):
+                    raise UsageError("語言轉接層沒有 dependencies，不能用 --show-deps")
+                mods, mod_probs = module_table(read_md(doc))
+                if mods is None:
+                    raise UsageError(mod_probs[0])
+                print(show_deps(repo, rev, args.show_deps, mods), end="")
+                return 0
             base, base_note = resolve_base(repo, rev, args.target, args.base)
             if repo.short(base) == repo.short(rev):
                 print(f"警告：基準版和 {rev} 是同一個 commit（變更可能已經合併）。請用 --base 指定合併前的版本。",
                       file=sys.stderr)
             lang_note = "沒有這個語言的轉接層，由 agent 照清單核對"
+            manual = [no for no in sorted(IMPL_CHECKS) if missing_funcs(ad, no)]
+            if not ad:
+                desc = f"無，第 {num_ranges(manual)} 項要人工核對"
+            else:
+                desc = ad.NAME
+                if ad.PATH.parent != BUILTIN_ADAPTERS:
+                    desc += f"（專案的轉接層 `{ad.PATH}`）"
+                if manual:
+                    desc += f"；轉接層缺函式，第 {num_ranges(manual)} 項要人工核對"
             header = (f"檢查日期 {today}。版本 `{rev}`（`{repo.short(rev)}`），基準版 `{repo.short(base)}`（{base_note}）。"
-                      f"語言轉接層：{ad.NAME if ad else '無，第 10 到 14、16、18、19 項要人工核對'}。")
+                      f"語言轉接層：{desc}。")
         else:
             header = f"檢查日期 {today}。只檢查文件（沒有指定程式 repo）。"
 

@@ -1,13 +1,13 @@
 @startuml o-04-class
 ' 類別概觀：每個類別第一行寫職責；方法＝圖上的跨類別呼叫＋外部入口＋擴充方法；不列建構子、取得相依物件的方法、內部步驟。
-' 14 個類別，在上限 15 個以內，兩個模組畫在同一張，不用拆。
+' 14 個類別，在上限 15 個以內，三個模組畫在同一張，不用拆。
 !include _style.iuml
 skinparam classAttributeIconSize 0
 hide empty members
 top to bottom direction
-title O-04 類別圖｜預約與通知兩個模組的類別和方法
+title O-04 類別圖｜預約、通知、借還三個模組的類別和方法
 
-package "Holds\n預約：建立、取消、依順位指派、逾期收回" <<new>> {
+package "Holds\n預約：建立、取消、依順位指派、逾期收回、送出預約通知" <<new>> {
   class HoldController <<new>> {
     職責：預約 API 的入口：建立、取消預約
     +place(bookId)
@@ -40,13 +40,13 @@ package "Holds\n預約：建立、取消、依順位指派、逾期收回" <<new
     id / bookId / readerId
     status / copyId / expiresAt
   }
-}
-
-package "Notifications\n通知：依讀者設定的管道送出，失敗重試" <<new>> {
   class SendHoldNotificationJob <<new>> <<Strategy：Context>> {
-    職責：送出一列通知，失敗時重試
+    職責：組好一列預約通知的內容，交給管道送出，失敗時重試
     +handle(notificationId)
   }
+}
+
+package "Notifications\n通知管道：依讀者設定挑管道、送出" <<new>> {
   class ChannelRegistry <<new>> {
     職責：登記通知管道，依讀者設定挑出要用的管道
     +channelsFor(reader: Reader): array
@@ -56,21 +56,23 @@ package "Notifications\n通知：依讀者設定的管道送出，失敗重試" 
     職責：一種通知管道：判斷適不適用、送出
     +key(): string
     +supports(reader: Reader): bool
-    +send(hold: Hold, reader: Reader, idempotencyKey)
+    +send(reader: Reader, text, idempotencyKey)
   }
   class EmailChannel <<new>> <<Strategy：ConcreteStrategy>> {
-    職責：用 Email 送預約通知
+    職責：用 Email 送出通知
   }
   class SmsChannel <<new>> <<Strategy：ConcreteStrategy>> <<假設>> #line:7B1FA2;line.dashed {
-    職責：用簡訊送預約通知
+    職責：用簡訊送出通知
   }
 }
 
-class CirculationService <<changed>> {
-  職責：借書、還書的流程
-  .. 本變更修改 ..
-  +returnCopy(copyId)
-  +checkout(copyId, readerId): Loan
+package "Circulation\n借書、還書的流程" <<changed>> {
+  class CirculationService <<changed>> {
+    職責：借書、還書的流程
+    .. 本變更修改 ..
+    +returnCopy(copyId)
+    +checkout(copyId, readerId): Loan
+  }
 }
 class Mailer <<ext>> {
   職責：寄 Email（本變更用來寄預約通知）

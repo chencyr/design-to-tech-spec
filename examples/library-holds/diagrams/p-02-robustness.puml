@@ -1,0 +1,50 @@
+@startuml p-02-robustness
+' 方案 B：歸還的交易裡直接指派下一位，通知寫成資料列，交易提交後才入列。只畫到元件，不畫類別與欄位。
+' 選定後是 O-01 的起點。
+!include _style.iuml
+left to right direction
+title P-02 粗版穩健圖｜方案 B：歸還交易內同步指派＋通知佇列
+
+actor "讀者" as Reader
+actor "館員" as Librarian
+actor "Scheduler\n系統排程（每 5 分鐘）" as Clock <<內部>>
+
+boundary "預約 API" as HoldApi <<new>>
+boundary "櫃台 API" as DeskApi <<changed>>
+boundary "expire_holds\n（每 5 分鐘）" as ExpireCron <<new>>
+boundary "通知佇列" as NotifyQueue
+
+control "預約與取消" as HoldWork <<new>>
+control "歸還與取書" as DeskWork <<changed>>
+control "逾期收回" as Expire <<new>>
+control "指派下一位" as Allocate <<new>>
+control "發送通知" as Notifier <<new>>
+
+entity "holds" as Holds <<new>>
+entity "copies" as Copies <<changed>>
+
+Reader --> HoldApi
+Librarian --> DeskApi
+Clock --> ExpireCron
+HoldApi --> HoldWork
+HoldWork --> Holds
+DeskApi --> DeskWork
+DeskWork --> Allocate : 歸還（同一個交易）
+ExpireCron --> Expire
+Expire --> Allocate : 改派
+Allocate --> Holds : 寫入「保留中」
+Allocate --> Copies : 放上保留架
+Allocate --> NotifyQueue : 提交後入列
+NotifyQueue --> Notifier
+
+note bottom of Allocate
+  歸還的當下就保留給第一位。代價：
+  歸還的交易變長、兩個複本同時歸還要防搶、
+  通知要等交易提交才能入列
+end note
+
+legend right
+  綠：本變更新增　黃：本變更修改　白：既有
+  只畫到元件，不畫類別與欄位
+endlegend
+@enduml

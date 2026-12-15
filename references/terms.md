@@ -9,7 +9,6 @@
 | Implement Tech Spec Doc | 在 System Design 撰寫、供這一輪 Implement 使用的技術規格：介面、資料、錯誤處理、非功能需求、遷移，必須能獨立閱讀。這支 skill 的產出 |
 | Implement Feature Spec Doc | PO／PM 撰寫的功能規格：使用者看得到的行為、規則與驗收條件。Implement Tech Spec Doc 只引用它的編號，不重寫規則 |
 | System Design Consensus Doc | 經使用者確認的目的、範圍、方案與未決事項（interview-to-design 的產出） |
-| System Architecture Design Doc | 架構分析 skill 的產出：六維度推論、每個方案一張粗版穩健圖，以及 ADR 候選 |
 | System Design | SA 選定技術方案、撰寫 Implement Tech Spec Doc 的階段 |
 | Implement | 列舉 task、寫程式與測試、發 PR 並通過審查的階段 |
 | SA | 系統分析與架構負責人；Implement Tech Spec Doc 的文件負責人，撰寫入口的使用者 |
@@ -17,18 +16,33 @@
 | PO／PM | 產品負責人；Implement Feature Spec Doc 的文件負責人 |
 | Skill Piece Handoff Rule | skill 之間只靠文件銜接時都要遵守的五條規則：已確認的不重問不改、上游未決要回答或延續、狀態標記一致、註明上游文件、交付就停 |
 
+System Architecture Design Doc 已停用：架構分析併進這支 skill 的撰寫入口，產出寫在 Implement Tech Spec Doc 的 1.3 架構需求、第 2 節的方案選擇與模組與依賴、第 5 節的 ADR 候選。
+
 ## 圖
 
 | 用語 | 意思 |
 |---|---|
 | 穩健圖 | 用 actor、boundary、control、entity 四種節點畫執行時的元件與資料流；連線只能是 actor–boundary、boundary–control、control–control、control–entity |
-| 粗版穩健圖 | System Architecture Design Doc 比較方案時每個方案一張的穩健圖，只畫到元件；選定的那張是 O-01 的起點 |
+| 粗版穩健圖 | 架構分析比較方案時，每個方案一張、只畫到元件的穩健圖，編號 P-01、P-02…；選定的那張是 O-01 的起點 |
 | 概觀圖 | 涵蓋這次實作全部範圍、只畫到淺層的圖，合起來不能有遺漏；編號 O-01、O-02… |
 | 細節圖 | 針對單一設計重點、畫到照著做不會做錯的深度的圖；包含破題圖與展開圖，編號 D1-1、D1-2… |
 | 破題圖 | 設計重點要同時兼顧好幾個面向才理解得了時，先用一張穩健圖講出核心張力；每個設計重點最多一張 |
 | 展開圖 | 破題圖之後，各自深入一個面向的細節圖；每個設計重點最多三張 |
 | 主場圖 | 範圍清單上每一項，主要負責展開它的那一張圖 |
 | 圖內補充區塊 | 放在圖裡、幫助理解的 JSON、程式片段或表格，依內容標成「範例」「精簡版」「完整版」 |
+
+## 架構分析
+
+| 用語 | 意思 |
+|---|---|
+| 六維度 | 架構分析逐一對照的六個面向：持久化、非同步與事件、外部整合、規模、安全與資料敏感度、多處寫入一致性；各有觸發條件，符合的才寫 |
+| 多處寫入一致性 | 六維度之一：一個動作要寫到兩個以上、可能各自失敗的地方時，怎麼保持一致。SDD 稱為 Cross-container Consistency；不叫「跨容器」，避免和 Docker、Kubernetes 的 container 混淆 |
+| 架構需求 | Implement Tech Spec Doc 的 1.3：觸發了的維度各一列，寫推論、證據、落點；一維都沒觸發時只寫一行「無架構影響」 |
+| 方案選擇 | 第 2 節開頭：比較過的大方向方案與 SA 的選擇；上游已選定或只有一條路時，只寫一句出處或理由 |
+| 確認點零 | 比較方案時才有的確認點：SA 選定方案之前不往下寫 |
+| 模組與依賴 | 第 2 節最後的表：每個模組的程式位置、職責、可以依賴哪些模組。是依賴方向唯一的來源，第 24、25 項都讀它 |
+| 程式位置 | 模組在程式裡的目錄或命名空間、import 前綴，例如 `app/Holds`、`App\Holds` |
+| ADR 候選 | 碰到七個門檻的決策，列在第 5 節最後，指向理由所在的那一節；上線後才轉成正式 ADR |
 
 ## 設計與檢查
 

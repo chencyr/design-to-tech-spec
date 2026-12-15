@@ -1,0 +1,47 @@
+@startuml p-01-robustness
+' 方案 A：歸還時只把複本放回書架，由排程每 5 分鐘掃描、指派下一位、通知。只畫到元件，不畫類別與欄位。
+!include _style.iuml
+left to right direction
+title P-01 粗版穩健圖｜方案 A：歸還後由排程掃描指派
+
+actor "讀者" as Reader
+actor "館員" as Librarian
+actor "Scheduler\n系統排程（每 5 分鐘）" as Clock <<內部>>
+
+boundary "預約 API" as HoldApi <<new>>
+boundary "櫃台 API" as DeskApi <<changed>>
+boundary "assign_holds\n（每 5 分鐘）" as AssignCron <<new>>
+boundary "通知佇列" as NotifyQueue
+
+control "預約與取消" as HoldWork <<new>>
+control "歸還與取書" as DeskWork <<changed>>
+control "掃描指派\n（含逾期收回）" as Scan <<new>>
+control "發送通知" as Notifier <<new>>
+
+entity "holds" as Holds <<new>>
+entity "copies" as Copies <<changed>>
+
+Reader --> HoldApi
+Librarian --> DeskApi
+Clock --> AssignCron
+HoldApi --> HoldWork
+HoldWork --> Holds
+DeskApi --> DeskWork
+DeskWork --> Copies : 歸還：放回書架
+DeskWork --> Holds : 取書
+AssignCron --> Scan
+Scan --> Copies : 找有人等的複本
+Scan --> Holds : 寫入「保留中」「逾期」
+Scan --> NotifyQueue
+NotifyQueue --> Notifier
+
+note bottom of Scan
+  歸還到下一輪掃描之間最多 5 分鐘，
+  複本這時在書架上，可能先被別人借走
+end note
+
+legend right
+  綠：本變更新增　黃：本變更修改　白：既有
+  只畫到元件，不畫類別與欄位
+endlegend
+@enduml
